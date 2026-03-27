@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:market/core/theme.dart';
 import 'package:market/core/widgets/base_scaffold.dart';
 import 'package:market/core/widgets/glass_card.dart';
+// Kendi provider yoluna göre güncelle (Genelde market_provider içindedir)
 import 'package:market/features/inventory/product_provider.dart';
+import 'package:market/features/pos/market_provider.dart' hide categoryProvider;
 import 'package:market/core/models/product_model.dart';
 
 class InventoryScreen extends ConsumerWidget {
@@ -13,6 +14,8 @@ class InventoryScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final productsAsync = ref.watch(productsProvider);
+    // Kategorileri dinle
+    final categoriesAsync = ref.watch(categoryProvider);
 
     return MarketScaffold(
       body: Padding(
@@ -21,6 +24,13 @@ class InventoryScreen extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildHeader(context, ref),
+            const SizedBox(height: 16),
+            // --- KATEGORİ FİLTRELEME ÇUBUĞU ---
+            categoriesAsync.when(
+              data: (cats) => _buildCategoryBar(ref, cats),
+              loading: () => const SizedBox.shrink(),
+              error: (e, s) => const SizedBox.shrink(),
+            ),
             const SizedBox(height: 24),
             _buildStatsOverview(productsAsync),
             const SizedBox(height: 24),
@@ -32,12 +42,7 @@ class InventoryScreen extends ConsumerWidget {
                 loading: () => const Center(
                   child: CircularProgressIndicator(color: MarketTheme.primary),
                 ),
-                error: (e, s) => Center(
-                  child: Text(
-                    "Hata: $e",
-                    style: const TextStyle(color: MarketTheme.error),
-                  ),
-                ),
+                error: (e, s) => Center(child: Text("Hata: $e")),
               ),
             ),
           ],
@@ -55,6 +60,51 @@ class InventoryScreen extends ConsumerWidget {
     );
   }
 
+  // --- KATEGORİ SEÇİM ÇUBUĞU ---
+  Widget _buildCategoryBar(
+    WidgetRef ref,
+    List<Map<String, dynamic>> categories,
+  ) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _categoryChip(ref, "Hepsi", null),
+          ...categories.map((c) => _categoryChip(ref, c['name'], c['id'])),
+        ],
+      ),
+    );
+  }
+
+  Widget _categoryChip(WidgetRef ref, String label, int? id) {
+    final selectedId = ref.watch(selectedCategoryProvider);
+    final isSelected = selectedId == id;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 8.0),
+      child: FilterChip(
+        label: Text(label),
+        selected: isSelected,
+        onSelected: (bool selected) {
+          // Eğer zaten seçiliyse ve tekrar basıldıysa filtreyi kaldır (null yap)
+          ref
+              .read(productsProvider.notifier)
+              .filterByCategory(selected ? id : null);
+        },
+        selectedColor: MarketTheme.primary.withOpacity(0.2),
+        checkmarkColor: MarketTheme.primary,
+        backgroundColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: isSelected ? MarketTheme.primary : Colors.white10,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --- HEADER (Aynı Kaldı) ---
   Widget _buildHeader(BuildContext context, WidgetRef ref) {
     return Row(
       children: [
@@ -66,17 +116,12 @@ class InventoryScreen extends ConsumerWidget {
               style: TextStyle(
                 color: MarketTheme.primary,
                 fontWeight: FontWeight.bold,
-                letterSpacing: 2,
                 fontSize: 12,
               ),
             ),
             Text(
               "Stok Yönetimi",
-              style: TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -1,
-              ),
+              style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900),
             ),
           ],
         ),
@@ -87,7 +132,7 @@ class InventoryScreen extends ConsumerWidget {
             padding: EdgeInsets.zero,
             child: TextField(
               onChanged: (v) =>
-                  ref.read(productsProvider.notifier).filterProducts(v),
+                  ref.read(productsProvider.notifier).filterBySearch(v),
               decoration: const InputDecoration(
                 hintText: "Ürün adı veya barkod ile ara...",
                 prefixIcon: Icon(
@@ -95,8 +140,6 @@ class InventoryScreen extends ConsumerWidget {
                   color: MarketTheme.primary,
                 ),
                 border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
               ),
             ),
           ),
@@ -105,260 +148,7 @@ class InventoryScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildStatsOverview(AsyncValue<List<Product>> productsAsync) {
-    return productsAsync.maybeWhen(
-      data: (list) {
-        final lowStockCount = list
-            .where((p) => p.stock <= (p.minStockLevel ?? 5))
-            .length;
-        final totalValue = list.fold(
-          0.0,
-          (sum, item) => sum + (item.stock * item.sellPrice),
-        );
-
-        return Row(
-          children: [
-            _statCard(
-              "Toplam Çeşit",
-              list.length.toString(),
-              Icons.category_rounded,
-              MarketTheme.primary,
-            ),
-            const SizedBox(width: 16),
-            _statCard(
-              "Kritik Stok",
-              lowStockCount.toString(),
-              Icons.warning_amber_rounded,
-              Colors.orangeAccent,
-            ),
-            const SizedBox(width: 16),
-            _statCard(
-              "Envanter Değeri",
-              "₺${totalValue.toStringAsFixed(0)}",
-              Icons.account_balance_wallet_rounded,
-              Colors.greenAccent,
-            ),
-          ],
-        );
-      },
-      orElse: () => const SizedBox.shrink(),
-    );
-  }
-
-  Widget _statCard(String title, String value, IconData icon, Color color) {
-    return Expanded(
-      child: GlassCard(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: color, size: 24),
-            ),
-            const SizedBox(width: 16),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.4),
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProductGrid(
-    BuildContext context,
-    WidgetRef ref,
-    List<Product> list,
-  ) {
-    return GridView.builder(
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 4,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-        childAspectRatio: 1.3,
-      ),
-      itemCount: list.length,
-      itemBuilder: (ctx, i) => _buildProductCard(context, ref, list[i]),
-    );
-  }
-
-  Widget _buildProductCard(BuildContext context, WidgetRef ref, Product p) {
-    final bool isLowStock = p.stock <= (p.minStockLevel ?? 5);
-
-    return GlassCard(
-      borderColor: isLowStock ? Colors.orangeAccent.withOpacity(0.5) : null,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _categoryBadge(p.category ?? "Genel"),
-              _stockIndicator(p, isLowStock),
-            ],
-          ),
-          const Spacer(),
-          Text(
-            p.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-          ),
-          Text(
-            p.barcode,
-            style: TextStyle(
-              color: Colors.white.withOpacity(0.3),
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                "₺${p.sellPrice.toStringAsFixed(2)}",
-                style: const TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 20,
-                  color: Colors.white,
-                ),
-              ),
-              _buildActionMenu(context, ref, p),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _categoryBadge(String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: MarketTheme.primary.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        label.toUpperCase(),
-        style: const TextStyle(
-          color: MarketTheme.primary,
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-    );
-  }
-
-  Widget _stockIndicator(Product p, bool isLow) {
-    return Row(
-      children: [
-        Icon(
-          isLow
-              ? Icons.warning_amber_rounded
-              : Icons.check_circle_outline_rounded,
-          color: isLow ? Colors.orangeAccent : Colors.greenAccent,
-          size: 16,
-        ),
-        const SizedBox(width: 4),
-        Text(
-          "${p.stock.toInt()} ${p.unit}",
-          style: TextStyle(
-            color: isLow ? Colors.orangeAccent : Colors.greenAccent,
-            fontWeight: FontWeight.w900,
-            fontSize: 14,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildActionMenu(BuildContext context, WidgetRef ref, Product p) {
-    return PopupMenuButton<String>(
-      icon: const Icon(Icons.more_vert_rounded, color: Colors.white24),
-      color: const Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      onSelected: (val) {
-        if (val == 'edit')
-          _openAddProductDialog(context, ref, existingProduct: p);
-        if (val == 'delete') _confirmDelete(context, ref, p);
-      },
-      itemBuilder: (ctx) => [
-        const PopupMenuItem(
-          value: 'edit',
-          child: Row(
-            children: [
-              Icon(Icons.edit_rounded, size: 18),
-              SizedBox(width: 8),
-              Text("Düzenle"),
-            ],
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'delete',
-          child: Row(
-            children: [
-              Icon(
-                Icons.delete_outline_rounded,
-                color: Colors.redAccent,
-                size: 18,
-              ),
-              SizedBox(width: 8),
-              Text("Sil", style: TextStyle(color: Colors.redAccent)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.inventory_2_outlined,
-            size: 80,
-            color: Colors.white.withOpacity(0.05),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            "Ürün Bulunamadı",
-            style: TextStyle(
-              color: Colors.white24,
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // --- Dialoglar ve Yardımcı Fonksiyonlar (Önceki mantığın Glassmorphism hali) ---
-
+  // --- ÜRÜN EKLEME DİALOGU (GÜNCELLENDİ) ---
   void _openAddProductDialog(
     BuildContext context,
     WidgetRef ref, {
@@ -372,6 +162,9 @@ class InventoryScreen extends ConsumerWidget {
     final stockC = TextEditingController(
       text: existingProduct != null ? "0" : "",
     );
+
+    // Kategori ID'si için local değişken
+    int? selectedCatId = existingProduct?.categoryId;
 
     showDialog(
       context: context,
@@ -387,7 +180,6 @@ class InventoryScreen extends ConsumerWidget {
                 style: const TextStyle(
                   fontWeight: FontWeight.w900,
                   fontSize: 18,
-                  letterSpacing: 1,
                 ),
               ),
               const SizedBox(height: 24),
@@ -398,6 +190,38 @@ class InventoryScreen extends ConsumerWidget {
                 Icons.qr_code_scanner_rounded,
                 enabled: existingProduct == null,
               ),
+
+              // --- KATEGORİ SEÇİMİ (DROPDOWN) ---
+              ref
+                  .watch(categoryProvider)
+                  .maybeWhen(
+                    data: (cats) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      margin: const EdgeInsets.only(bottom: 16),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButtonFormField<int>(
+                          value: selectedCatId,
+                          hint: const Text("Kategori Seçin"),
+                          dropdownColor: const Color(0xFF1E293B),
+                          items: cats
+                              .map(
+                                (c) => DropdownMenuItem<int>(
+                                  value: c['id'],
+                                  child: Text(c['name']),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) => selectedCatId = v,
+                        ),
+                      ),
+                    ),
+                    orElse: () => const SizedBox.shrink(),
+                  ),
+
               Row(
                 children: [
                   Expanded(
@@ -444,6 +268,7 @@ class InventoryScreen extends ConsumerWidget {
                               ? priceVal
                               : existingProduct.sellPrice,
                           name: nameC.text,
+                          categoryId: selectedCatId, // Güncellendi
                         );
                         await ref
                             .read(productsProvider.notifier)
@@ -458,6 +283,7 @@ class InventoryScreen extends ConsumerWidget {
                                 buyPrice: 0,
                                 sellPrice: priceVal,
                                 stock: stockVal,
+                                categoryId: selectedCatId, // Eklendi
                                 minStockLevel: 5,
                                 taxRate: 20,
                               ),
@@ -476,36 +302,231 @@ class InventoryScreen extends ConsumerWidget {
     );
   }
 
+  // --- STATS OVERVIEW, GRID, PRODUCT CARD (Mevcut mantıkla devam eder) ---
+  // Not: ProductCard içindeki _categoryBadge kısmını p.category yerine p.categoryName (veya joinlenmiş data) ile besle.
+
+  Widget _buildProductGrid(
+    BuildContext context,
+    WidgetRef ref,
+    List<Product> list,
+  ) {
+    return GridView.builder(
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 4,
+        crossAxisSpacing: 16,
+        mainAxisSpacing: 16,
+        childAspectRatio: 1.3,
+      ),
+      itemCount: list.length,
+      itemBuilder: (ctx, i) => _buildProductCard(context, ref, list[i]),
+    );
+  }
+
+  Widget _buildProductCard(BuildContext context, WidgetRef ref, Product p) {
+    final bool isLowStock = p.stock <= (p.minStockLevel ?? 5);
+    return GlassCard(
+      borderColor: isLowStock ? Colors.orangeAccent.withOpacity(0.5) : null,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // Veritabanında categoryId'yi isme çevirmek için provider'dan yardım alabilirsin
+              _categoryBadge(p.categoryName),
+              _stockIndicator(p, isLowStock),
+            ],
+          ),
+          const Spacer(),
+          Text(
+            p.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+          ),
+          Text(
+            p.barcode,
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.3),
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "₺${p.sellPrice.toStringAsFixed(2)}",
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 20,
+                  color: Colors.white,
+                ),
+              ),
+              _buildActionMenu(context, ref, p),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- DİĞER YARDIMCI WIDGETLAR (Aynı) ---
+  Widget _categoryBadge(String label) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: MarketTheme.primary.withOpacity(0.1),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Text(
+      label.toUpperCase(),
+      style: const TextStyle(
+        color: MarketTheme.primary,
+        fontSize: 10,
+        fontWeight: FontWeight.bold,
+      ),
+    ),
+  );
+
+  Widget _stockIndicator(Product p, bool isLow) => Row(
+    children: [
+      Icon(
+        isLow
+            ? Icons.warning_amber_rounded
+            : Icons.check_circle_outline_rounded,
+        color: isLow ? Colors.orangeAccent : Colors.greenAccent,
+        size: 16,
+      ),
+      const SizedBox(width: 4),
+      Text(
+        "${p.stock.toInt()} ${p.unit}",
+        style: TextStyle(
+          color: isLow ? Colors.orangeAccent : Colors.greenAccent,
+          fontWeight: FontWeight.w900,
+          fontSize: 14,
+        ),
+      ),
+    ],
+  );
+
+  Widget _buildActionMenu(BuildContext context, WidgetRef ref, Product p) =>
+      PopupMenuButton<String>(
+        icon: const Icon(Icons.more_vert_rounded, color: Colors.white24),
+        onSelected: (val) {
+          if (val == 'edit')
+            _openAddProductDialog(context, ref, existingProduct: p);
+          if (val == 'delete') _confirmDelete(context, ref, p);
+        },
+        itemBuilder: (ctx) => [
+          const PopupMenuItem(value: 'edit', child: Text("Düzenle")),
+          const PopupMenuItem(
+            value: 'delete',
+            child: Text("Sil", style: TextStyle(color: Colors.redAccent)),
+          ),
+        ],
+      );
+
+  Widget _buildStatsOverview(
+    AsyncValue<List<Product>> productsAsync,
+  ) => productsAsync.maybeWhen(
+    data: (list) => Row(
+      children: [
+        _statCard(
+          "Toplam Çeşit",
+          list.length.toString(),
+          Icons.category_rounded,
+          MarketTheme.primary,
+        ),
+        const SizedBox(width: 16),
+        _statCard(
+          "Kritik Stok",
+          list
+              .where((p) => p.stock <= (p.minStockLevel ?? 5))
+              .length
+              .toString(),
+          Icons.warning_amber_rounded,
+          Colors.orangeAccent,
+        ),
+        const SizedBox(width: 16),
+        _statCard(
+          "Envanter Değeri",
+          "₺${list.fold(0.0, (sum, item) => sum + (item.stock * item.sellPrice)).toStringAsFixed(0)}",
+          Icons.account_balance_wallet_rounded,
+          Colors.greenAccent,
+        ),
+      ],
+    ),
+    orElse: () => const SizedBox.shrink(),
+  );
+
+  Widget _statCard(String t, String v, IconData i, Color c) => Expanded(
+    child: GlassCard(
+      padding: const EdgeInsets.all(20),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: c.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(i, color: c),
+          ),
+          const SizedBox(width: 16),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                t,
+                style: TextStyle(
+                  color: Colors.white.withOpacity(0.4),
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Text(
+                v,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+
   Widget _glassInput(
     TextEditingController c,
     String l,
     IconData icon, {
     bool isNum = false,
     bool enabled = true,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.2),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: TextField(
-          controller: c,
-          enabled: enabled,
-          keyboardType: isNum
-              ? const TextInputType.numberWithOptions(decimal: true)
-              : TextInputType.text,
-          decoration: InputDecoration(
-            labelText: l,
-            prefixIcon: Icon(icon, size: 20, color: MarketTheme.primary),
-            border: InputBorder.none,
-            contentPadding: const EdgeInsets.all(16),
-          ),
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Container(
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: TextField(
+        controller: c,
+        enabled: enabled,
+        keyboardType: isNum
+            ? const TextInputType.numberWithOptions(decimal: true)
+            : TextInputType.text,
+        decoration: InputDecoration(
+          labelText: l,
+          prefixIcon: Icon(icon, size: 20, color: MarketTheme.primary),
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.all(16),
         ),
       ),
-    );
-  }
+    ),
+  );
 
   void _confirmDelete(BuildContext context, WidgetRef ref, Product p) {
     showDialog(
@@ -519,7 +540,7 @@ class InventoryScreen extends ConsumerWidget {
             fontWeight: FontWeight.bold,
           ),
         ),
-        content: Text("${p.name} kalıcı olarak silinecek. Onaylıyor musunuz?"),
+        content: Text("${p.name} kalıcı olarak silinecek."),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -537,4 +558,11 @@ class InventoryScreen extends ConsumerWidget {
       ),
     );
   }
+
+  Widget _buildEmptyState() => const Center(
+    child: Text(
+      "Ürün Bulunamadı",
+      style: TextStyle(color: Colors.white24, fontSize: 18),
+    ),
+  );
 }

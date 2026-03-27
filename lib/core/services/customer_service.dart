@@ -1,28 +1,21 @@
 import 'package:hive_flutter/hive_flutter.dart';
-import '../models/customer.dart';
+import '../models/customer_model.dart' as customer_model;
 
 class CustomerService {
   final String _boxName = 'customers';
 
-  // Tüm müşterileri getir
-  List<Customer> getAllCustomers() {
-    final box = Hive.box<Customer>(_boxName);
-    return box.values.toList();
+  // Tüm müşterileri getir (şimdi sqflite kullanılıyor, Hive deprecated)
+  List<customer_model.Customer> getAllCustomers() {
+    throw UnimplementedError('Use customer_provider.dart instead');
   }
 
-  // Yeni müşteri ekle
-  Future<void> addCustomer(Customer customer) async {
-    final box = Hive.box<Customer>(_boxName);
-    await box.put(customer.id, customer);
+  // Deprecated - customer_provider.dart kullanın
+  Future<void> addCustomer(customer_model.Customer customer) async {
+    throw UnimplementedError('Use customer_provider.dart instead');
   }
 
-  // Borç ekle (Veresiye satışı için)
+  // Deprecated
   Future<void> updateBalance(String customerId, double amount) async {
-    final box = Hive.box<Customer>(_boxName);
-    final customer = box.get(customerId);
-    if (customer != null) {
-      customer.balance += amount;
-      await customer.save();
-    }
+    throw UnimplementedError('Use customer_provider.dart instead');
   }
 }

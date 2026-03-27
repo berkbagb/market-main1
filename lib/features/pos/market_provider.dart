@@ -4,10 +4,10 @@ import 'package:market/features/customers/customer_provider.dart';
 import 'package:market/core/models/product_model.dart';
 import 'package:market/core/printer_service.dart';
 import '../settings/settings_provider.dart';
+import '../inventory/product_provider.dart';
 import 'dart:developer' as dev;
 
 // --- ARAYÜZ VE DURUM PROVIDERS ---
-final searchQueryProvider = StateProvider<String>((ref) => "");
 final globalTaxProvider = StateProvider<double>((ref) => 20.0);
 
 // --- VERİTABANI PROVIDERS (SADECE OKUMA) ---
@@ -37,66 +37,8 @@ final topProductsProvider = FutureProvider<List<Map<String, dynamic>>>((
 });
 
 // --- ÜRÜN YÖNETİMİ (NOTIFIER) ---
-final productsProvider =
-    StateNotifierProvider<ProductsNotifier, AsyncValue<List<Product>>>((ref) {
-      return ProductsNotifier();
-    });
-
-class ProductsNotifier extends StateNotifier<AsyncValue<List<Product>>> {
-  List<Product> _allProducts = [];
-
-  ProductsNotifier() : super(const AsyncValue.loading()) {
-    loadProducts();
-  }
-
-  Future<void> loadProducts() async {
-    try {
-      final data = await DatabaseHelper.instance.getAllProducts();
-      _allProducts = data.map((item) => Product.fromMap(item)).toList();
-      state = AsyncValue.data(_allProducts);
-    } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
-    }
-  }
-
-  // Ürün Ekleme
-  Future<void> addProduct(Product product) async {
-    await DatabaseHelper.instance.insertProduct(product.toMap());
-    await loadProducts();
-  }
-
-  // Ürün Güncelleme
-  Future<void> updateProduct(Product product) async {
-    if (product.id != null) {
-      await DatabaseHelper.instance.updateProduct(product.toMap());
-      await loadProducts();
-    }
-  }
-
-  // Ürün Silme
-  Future<void> deleteProduct(int id) async {
-    await DatabaseHelper.instance.deleteProduct(id);
-    await loadProducts();
-  }
-
-  // Filtreleme Mantığı
-  void filterProducts(String query) {
-    if (query.isEmpty) {
-      state = AsyncValue.data(_allProducts);
-    } else {
-      final lower = query.toLowerCase();
-      state = AsyncValue.data(
-        _allProducts
-            .where(
-              (p) =>
-                  p.name.toLowerCase().contains(lower) ||
-                  p.barcode.contains(lower),
-            )
-            .toList(),
-      );
-    }
-  }
-}
+// Shared productsProvider moved to ../inventory/product_provider.dart
+// Import and use from there
 
 // --- SEPET VE SATIŞ SİSTEMİ (NOTIFIER) ---
 final cartProvider =
@@ -181,6 +123,7 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
     final cartSnapshot = List<Map<String, dynamic>>.from(state);
 
     try {
+      // BURASI ÇOK KRİTİK: await koymazsan veritabanı işlemi bitmeden alt satıra geçer!
       await DatabaseHelper.instance.completeSale(
         totalAmount: total,
         totalProfit: profit,
@@ -189,15 +132,19 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
         customerId: finalMethod == "VERESİYE" ? customerId : null,
       );
 
-      // Yazıcı çıktısını arka planda başlat (Hata oluşsa bile satış iptal edilmez)
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      // Satış veritabanına TAMAMEN yazıldıktan sonra buraya geçer.
       _printReceipt(cartSnapshot, total, finalMethod);
 
-      // Temizlik ve Senkronizasyon
-      clear();
+      clear(); // Sepeti temizle
+
+      // ŞİMDİ GÜNCELLE: Veritabanı güncellendiği için artık taze veriyi çekebiliriz.
       _invalidateAll();
+      print("DEBUG: Satış bitti ve ekran yenileme tetiklendi.");
     } catch (e) {
       dev.log("Satış Tamamlama Hatası: $e");
-      rethrow; // UI tarafında yakalamak istenirse
+      rethrow;
     }
   }
 
@@ -212,10 +159,7 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
   void _invalidateAll() {
     ref.invalidate(salesHistoryProvider);
     ref.invalidate(todayStatsProvider);
-    ref.invalidate(weeklySalesProvider);
-    ref.invalidate(topProductsProvider);
-    ref.invalidate(stockLogsProvider);
-    ref.read(productsProvider.notifier).loadProducts();
+    ref.read(productsProvider.notifier).refreshAfterSale();
     ref.read(customersProvider.notifier).refresh();
   }
 

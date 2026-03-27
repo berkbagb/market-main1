@@ -1,78 +1,97 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:market/core/database_helper.dart';
+import 'package:market/core/database_helper.dart'; // Dosya yolundan emin ol
 import 'package:market/core/models/product_model.dart';
+import 'dart:developer' as dev;
 
-/// Ürünlerin listesini ve filtreleme durumunu yöneten Provider
+// 1. Seçili Kategoriyi Tutacak Provider (null = Tümü)
+final selectedCategoryProvider = StateProvider<int?>((ref) => null);
+
+// 2. Arama Metnini Tutacak Provider
+final searchQueryProvider = StateProvider<String>((ref) => "");
+
+// 3. Ana Ürün Listesi Provider'ı
 final productsProvider =
     StateNotifierProvider<ProductsNotifier, AsyncValue<List<Product>>>((ref) {
-      return ProductsNotifier();
+      return ProductsNotifier(ref);
     });
 
-/// Arama çubuğu için kullanılan basit bir StateProvider
-final productSearchQueryProvider = StateProvider<String>((ref) => "");
-
 class ProductsNotifier extends StateNotifier<AsyncValue<List<Product>>> {
-  // Veritabanından gelen orijinal liste (Filtreleme yaparken referans almak için)
-  List<Product> _allProducts = [];
+  final Ref ref;
+  List<Product> _allProducts = []; // Veritabanındaki ham liste
 
-  ProductsNotifier() : super(const AsyncValue.loading()) {
+  ProductsNotifier(this.ref) : super(const AsyncValue.loading()) {
     loadProducts();
   }
 
-  /// Veritabanındaki tüm ürünleri yükler
+  // Satış sonrası stok yenileme - market_provider.dart'dan çağrılır
+  Future<void> refreshAfterSale() async {
+    await loadProducts();
+    // Filtreleri invalidate et (arama/kategori reset)
+    ref.invalidate(searchQueryProvider);
+    ref.invalidate(selectedCategoryProvider);
+    dev.log("Stok satış sonrası yenilendi");
+  }
+
+  // Veritabanından verileri çek
   Future<void> loadProducts() async {
     try {
-      state = const AsyncValue.loading();
       final data = await DatabaseHelper.instance.getAllProducts();
-      _allProducts = data.map((item) => Product.fromMap(item)).toList();
-      state = AsyncValue.data(_allProducts);
-    } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
+      _allProducts = data.map((e) => Product.fromMap(e)).toList();
+      _applyFilters(); // Veri gelince filtreleri hemen uygula
+      dev.log("Ürünler DB'den yüklendi: ${_allProducts.length} adet");
+    } catch (e, st) {
+      state = AsyncValue.error(e, st);
     }
   }
 
-  /// Yeni ürün ekler ve listeyi tazeler
-  Future<void> addProduct(Product product) async {
-    try {
-      await DatabaseHelper.instance.insertProduct(product.toMap());
-      await loadProducts();
-    } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
-    }
+  // Filtreleme Mantığı (Hem Arama Hem Kategori)
+  void _applyFilters() {
+    final search = ref.read(searchQueryProvider).toLowerCase();
+    final catId = ref.read(selectedCategoryProvider);
+
+    final filtered = _allProducts.where((p) {
+      final matchesSearch =
+          p.name.toLowerCase().contains(search) || p.barcode.contains(search);
+      // Eğer catId null ise tüm kategoriler uyar, değilse categoryId eşleşmeli
+      final matchesCategory = catId == null || p.categoryId == catId;
+
+      return matchesSearch && matchesCategory;
+    }).toList();
+
+    state = AsyncValue.data(filtered);
   }
 
-  /// Mevcut ürünü günceller (Fiyat veya Stok değişimi dahil)
-  Future<void> updateProduct(Product product) async {
-    if (product.id == null) return;
-    try {
-      await DatabaseHelper.instance.updateProduct(product.toMap());
-      await loadProducts();
-    } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
-    }
+  // UI'dan çağrılacak metodlar
+  void filterBySearch(String query) {
+    ref.read(searchQueryProvider.notifier).state = query;
+    _applyFilters();
   }
 
-  /// Ürünü ID üzerinden siler
+  void filterByCategory(int? id) {
+    ref.read(selectedCategoryProvider.notifier).state = id;
+    _applyFilters();
+  }
+
+  // DB İşlemleri
+  Future<void> addProduct(Product p) async {
+    await DatabaseHelper.instance.insertProduct(p.toMap());
+    await loadProducts();
+  }
+
+  Future<void> updateProduct(Product p) async {
+    await DatabaseHelper.instance.updateProduct(p.toMap());
+    await loadProducts();
+  }
+
   Future<void> deleteProduct(int id) async {
-    try {
-      await DatabaseHelper.instance.deleteProduct(id);
-      await loadProducts();
-    } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
-    }
-  }
-
-  /// Arama sorgusuna göre listeyi anlık filtreler
-  void filterProducts(String query) {
-    if (query.isEmpty) {
-      state = AsyncValue.data(_allProducts);
-    } else {
-      final lower = query.toLowerCase();
-      final filtered = _allProducts.where((p) {
-        return p.name.toLowerCase().contains(lower) ||
-            p.barcode.contains(lower);
-      }).toList();
-      state = AsyncValue.data(filtered);
-    }
+    await DatabaseHelper.instance.deleteProduct(id);
+    await loadProducts();
   }
 }
+
+// 4. Kategori Listesi Provider'ı (Üstteki Chip'ler için)
+final categoryProvider = FutureProvider<List<Map<String, dynamic>>>((
+  ref,
+) async {
+  return await DatabaseHelper.instance.getAllCategories();
+});

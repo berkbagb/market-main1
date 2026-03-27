@@ -31,24 +31,37 @@ class DatabaseHelper {
   }
 
   Future _createDB(Database db, int version) async {
-    // 1. Ürünler Tablosu
+    // 1. KATEGORİ TABLOSU (Önce bu oluşmalı çünkü Ürünler buna bağlı)
     await db.execute('''
-      CREATE TABLE products (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, 
-        barcode TEXT UNIQUE, 
-        name TEXT, 
-        buyPrice REAL, 
-        sellPrice REAL, 
-        stock REAL DEFAULT 0, 
-        minStockLevel REAL DEFAULT 5, 
-        category TEXT, 
-        unit TEXT, 
-        taxRate REAL, 
-        createdAt TEXT
-      )
+    CREATE TABLE categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      icon TEXT
+    )
     ''');
 
-    // 2. Satışlar Tablosu
+    // Varsayılan bir kategori ekle
+    await db.insert('categories', {'name': 'Genel'});
+
+    // 2. ÜRÜNLER TABLOSU
+    await db.execute('''
+    CREATE TABLE products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      barcode TEXT UNIQUE,
+      name TEXT,
+      buyPrice REAL,
+      sellPrice REAL,
+      stock REAL DEFAULT 0,
+      minStockLevel REAL DEFAULT 5,
+      unit TEXT DEFAULT 'Adet',
+      categoryId INTEGER,
+      taxRate REAL DEFAULT 20,
+      createdAt TEXT,
+      FOREIGN KEY (categoryId) REFERENCES categories (id)
+    )
+    ''');
+
+    // 3. SATIŞLAR TABLOSU
     await db.execute('''
       CREATE TABLE sales (
         id INTEGER PRIMARY KEY AUTOINCREMENT, 
@@ -61,7 +74,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 3. Satış Detayları Tablosu
+    // 4. SATIŞ DETAYLARI TABLOSU
     await db.execute('''
       CREATE TABLE sale_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT, 
@@ -75,7 +88,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 4. Stok Hareket Logları
+    // 5. STOK HAREKET LOGLARI
     await db.execute('''
       CREATE TABLE stock_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -88,7 +101,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 5. Müşteriler Tablosu
+    // 6. MÜŞTERİLER TABLOSU
     await db.execute('''
       CREATE TABLE customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,16 +113,16 @@ class DatabaseHelper {
     ''');
   }
 
-  Future<List<Map<String, dynamic>>> getTopSellingProducts() async {
+  // --- KATEGORİ İŞLEMLERİ ---
+
+  Future<List<Map<String, dynamic>>> getAllCategories() async {
     final db = await database;
-    // Satış detaylarından en çok adet satılan 3 ürünü bulur
-    return await db.rawQuery('''
-    SELECT productName, SUM(quantity) as totalQty 
-     justice FROM sale_items 
-    GROUP BY productBarcode 
-    ORDER BY totalQty DESC 
-    LIMIT 3
-  ''');
+    return await db.query('categories', orderBy: 'name ASC');
+  }
+
+  Future<int> insertCategory(String name) async {
+    final db = await database;
+    return await db.insert('categories', {'name': name});
   }
 
   // --- ÜRÜN İŞLEMLERİ ---
@@ -152,33 +165,7 @@ class DatabaseHelper {
     return await db.delete('products', where: 'id = ?', whereArgs: [id]);
   }
 
-  // --- MÜŞTERİ (VERESİYE) İŞLEMLERİ ---
-
-  Future<int> insertCustomer(Map<String, dynamic> row) async {
-    Database db = await instance.database;
-
-    // Güvenlik önlemi: Eğer Map içinde points kaldıysa onu burada temizleyelim
-    if (row.containsKey('points')) {
-      row.remove('points');
-    }
-
-    return await db.insert('customers', row);
-  }
-
-  Future<List<Map<String, dynamic>>> getAllCustomers() async {
-    final db = await database;
-    return await db.query('customers', orderBy: 'name ASC');
-  }
-
-  Future<int> updateCustomerBalance(int customerId, double amount) async {
-    final db = await database;
-    return await db.rawUpdate(
-      'UPDATE customers SET balance = balance + ? WHERE id = ?',
-      [amount, customerId],
-    );
-  }
-
-  // --- SATIŞ İŞLEMLERİ (TRANSACTION) ---
+  // --- SATIŞ VE MÜŞTERİ İŞLEMLERİ ---
 
   Future<void> completeSale({
     required double totalAmount,
@@ -187,9 +174,8 @@ class DatabaseHelper {
     required String paymentMethod,
     int? customerId,
   }) async {
-    final db = await instance.database;
+    final db = await database;
     await db.transaction((txn) async {
-      // 1. Satışı Kaydet
       final saleId = await txn.insert('sales', {
         'totalAmount': totalAmount,
         'totalProfit': totalProfit,
@@ -199,21 +185,19 @@ class DatabaseHelper {
       });
 
       for (var item in items) {
-        // 2. Satış Detaylarını Kaydet
         await txn.insert('sale_items', {
           'saleId': saleId,
           'productBarcode': item['barcode'],
+          'productName': item['name'], // Eklendi
           'quantity': item['qty'],
           'price': item['price'],
         });
 
-        // 3. STOKTAN DÜŞ (Hata Buradaydı!)
         await txn.rawUpdate(
           'UPDATE products SET stock = stock - ? WHERE barcode = ?',
           [item['qty'], item['barcode']],
         );
 
-        // 4. Stok Logu Ekle
         await txn.insert('stock_logs', {
           'productBarcode': item['barcode'],
           'changeAmount': -item['qty'],
@@ -222,7 +206,6 @@ class DatabaseHelper {
         });
       }
 
-      // 5. Veresiye ise Müşteri Bakiyesini Güncelle
       if (paymentMethod == "VERESİYE" && customerId != null) {
         await txn.rawUpdate(
           'UPDATE customers SET balance = balance + ? WHERE id = ?',
@@ -232,66 +215,62 @@ class DatabaseHelper {
     });
   }
 
-  // --- RAPORLAMA VE EKSTRA SORGULAR ---
+  Future<List<Map<String, dynamic>>> getAllCustomers() async {
+    final db = await database;
+    return await db.query('customers', orderBy: 'name ASC');
+  }
+
+  Future<int> insertCustomer(Map<String, dynamic> row) async {
+    final db = await database;
+    if (row.containsKey('points')) row.remove('points');
+    return await db.insert('customers', row);
+  }
+
+  // --- MÜŞTERİ BAKİYE GÜNCELLEME ---
+  Future<int> updateCustomerBalance(int customerId, double amount) async {
+    final db = await database;
+    // Mevcut bakiyeye gönderilen miktarı (artı veya eksi) ekler
+    return await db.rawUpdate(
+      'UPDATE customers SET balance = balance + ? WHERE id = ?',
+      [amount, customerId],
+    );
+  }
+
+  // --- RAPORLAMA ---
+
+  Future<List<Map<String, dynamic>>> getTopSellingProducts() async {
+    final db = await database;
+    return await db.rawQuery('''
+    SELECT productName, SUM(quantity) as totalQty 
+    FROM sale_items 
+    GROUP BY productBarcode 
+    ORDER BY totalQty DESC 
+    LIMIT 3
+    ''');
+  }
 
   Future<List<Map<String, dynamic>>> getSalesHistory() async {
     final db = await database;
     return await db.query('sales', orderBy: 'createdAt DESC');
   }
 
-  Future<List<Map<String, dynamic>>> getWeeklySales() async {
-    final db = await instance.database;
-    // Son 7 günün satışlarını getirir
-    return await db.rawQuery('''
-      SELECT date(createdAt) as date, SUM(totalAmount) as total 
-      FROM sales 
-      WHERE createdAt >= date('now', '-7 days')
-      GROUP BY date(createdAt)
-    ''');
-  }
+  // --- SİSTEM TEMİZLİĞİ ---
 
-  Future<List<Map<String, dynamic>>> getAllCategories() async {
-    final db = await database;
-    return await db.rawQuery(
-      'SELECT DISTINCT category FROM products WHERE category IS NOT NULL',
-    );
-  }
-
-  Future<List<Map<String, dynamic>>> getStockLogs() async {
-    final db = await database;
-    return await db.query('stock_logs', orderBy: 'createdAt DESC');
-  }
-
-  // --- SİSTEMİ SIFIRLA (KRİTİK) ---
   Future<void> windowsTamTemizlik() async {
     try {
       if (_database != null) {
         await _database!.close();
         _database = null;
       }
-
       final dbPath = await getDatabasesPath();
       final mainPath = join(dbPath, _dbName);
-      final walPath = "$mainPath-wal";
-      final shmPath = "$mainPath-shm";
-
-      for (var path in [mainPath, walPath, shmPath]) {
-        final file = File(path);
-        if (await file.exists()) {
-          await file.delete();
-        }
-      }
-
+      final file = File(mainPath);
+      if (await file.exists()) await file.delete();
       await Hive.deleteFromDisk();
-      debugPrint("Sistem tamamen temizlendi.");
+      debugPrint("Sistem temizlendi.");
     } catch (e) {
-      debugPrint("Sıfırlama Hatası: $e");
+      debugPrint("Hata: $e");
       rethrow;
     }
-  }
-
-  Future<List<Map<String, dynamic>>> getCustomers() async {
-    final db = await instance.database;
-    return await db.query('customers', orderBy: 'name ASC');
   }
 }
