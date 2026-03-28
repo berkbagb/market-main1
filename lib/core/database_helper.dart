@@ -35,13 +35,14 @@ class DatabaseHelper {
     await db.execute('''
     CREATE TABLE categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
       icon TEXT
     )
     ''');
 
     // Varsayılan bir kategori ekle
-    await db.insert('categories', {'name': 'Genel'});
+
+    // Örnek: İlk kurulumda kategorileri eklerken
 
     // 2. ÜRÜNLER TABLOSU
     await db.execute('''
@@ -111,6 +112,11 @@ class DatabaseHelper {
         createdAt TEXT
       )
     ''');
+    // Varsayılan "Genel" kategori + örnek kategoriler
+    await db.insert('categories', {'name': 'Genel', 'icon': 'category'});
+    await db.insert('categories', {'name': 'Manav', 'icon': 'apple'});
+    await db.insert('categories', {'name': 'İçecek', 'icon': 'local_drink'});
+    await db.insert('categories', {'name': 'Atıştırmalık', 'icon': 'fastfood'});
   }
 
   // --- KATEGORİ İŞLEMLERİ ---
@@ -132,22 +138,92 @@ class DatabaseHelper {
     return await db.query('products', orderBy: 'name ASC');
   }
 
-  Future<Map<String, dynamic>?> getProductByBarcode(String barcode) async {
+  Future<List<Map<String, dynamic>>> getProducts() async {
     final db = await database;
-    final res = await db.query(
+    return await db.rawQuery('''
+    SELECT 
+      p.*, 
+      c.name AS categoryName -- İşte burası UI'daki o etiketi besleyen yer!
+    FROM products p
+    LEFT JOIN categories c ON p.categoryId = c.id
+  ''');
+  }
+
+  Future<int> insert(String table, Map<String, dynamic> data) async {
+    final db = await instance.database;
+    return await db.insert(
+      table,
+      data,
+      // Aynı ID ile bir şey gelirse (çakışma olursa) üzerine yazmasın, hata vermesin:
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  // database_helper.dart içine:
+  Future<int> delete(
+    String table, {
+    String? where,
+    List<dynamic>? whereArgs,
+  }) async {
+    final db = await instance.database;
+    return await db.delete(table, where: where, whereArgs: whereArgs);
+  }
+
+  Future<List<Map<String, dynamic>>> getSalesByRange(
+    DateTime start,
+    DateTime end,
+  ) async {
+    final db = await instance.database;
+    return await db.query(
+      'sales',
+      where: 'createdAt BETWEEN ? AND ? AND isReturned = 0',
+      whereArgs: [start.toIso8601String(), end.toIso8601String()],
+      orderBy: 'createdAt DESC',
+    );
+  }
+
+  Future<double> getLifetimeTotal() async {
+    final db = await instance.database;
+    final result = await db.rawQuery(
+      'SELECT SUM(totalAmount) as total FROM sales',
+    );
+    return (result.first['total'] as num?)?.toDouble() ?? 0.0;
+  }
+
+  Future<int> update(
+    String table,
+    Map<String, dynamic> data, {
+    String? where,
+    List<dynamic>? whereArgs,
+  }) async {
+    final db = await instance.database;
+    return await db.update(table, data, where: where, whereArgs: whereArgs);
+  }
+
+  Future<Map<String, dynamic>?> getProductByBarcode(String barcode) async {
+    final db = await instance.database;
+    // SORGUNUN TAM OLARAK BÖYLE OLDUĞUNDAN EMİN OL
+    final List<Map<String, dynamic>> maps = await db.query(
       'products',
       where: 'barcode = ?',
-      whereArgs: [barcode],
+      whereArgs: [barcode.trim()],
+      limit: 1,
     );
-    return res.isNotEmpty ? res.first : null;
+
+    if (maps.isNotEmpty) {
+      return maps.first;
+    }
+    return null;
   }
 
   Future<int> insertProduct(Map<String, dynamic> row) async {
-    final db = await database;
-    return await db.insert('products', {
-      ...row,
-      'createdAt': DateTime.now().toIso8601String(),
-    });
+    final db = await instance.database;
+
+    // Güvenlik önlemi: Eğer map içinde 'category' kaldıysa onu uçuruyoruz
+    final data = Map<String, dynamic>.from(row);
+    data.remove('category');
+
+    return await db.insert('products', data);
   }
 
   Future<int> updateProduct(Map<String, dynamic> row) async {
@@ -238,15 +314,33 @@ class DatabaseHelper {
 
   // --- RAPORLAMA ---
 
-  Future<List<Map<String, dynamic>>> getTopSellingProducts() async {
-    final db = await database;
-    return await db.rawQuery('''
-    SELECT productName, SUM(quantity) as totalQty 
+  Future<List<Map<String, dynamic>>> getTopSellingProducts(
+    DateTime start,
+    DateTime end,
+  ) async {
+    final db = await instance.database;
+
+    // Tablondaki gerçek sütun isimlerini kullanıyoruz:
+    // 'price' (birim fiyat) ve 'quantity' (miktar)
+    return await db.rawQuery(
+      '''
+    SELECT 
+      productName, 
+      SUM(quantity) as totalQty, 
+      SUM(price * quantity) as totalSum 
     FROM sale_items 
-    GROUP BY productBarcode 
-    ORDER BY totalQty DESC 
-    LIMIT 3
-    ''');
+    -- Eğer sale_items tablosunda createdAt yoksa, satış zamanını 
+    -- kontrol etmek için sales tablosuyla JOIN yapmamız gerekebilir.
+    -- Şimdilik hata almamak için WHERE kısmını sales üzerinden bağlayalım:
+    WHERE saleId IN (
+      SELECT id FROM sales WHERE createdAt BETWEEN ? AND ?
+    )
+    GROUP BY productName
+    ORDER BY totalQty DESC
+    LIMIT 25
+  ''',
+      [start.toIso8601String(), end.toIso8601String()],
+    );
   }
 
   Future<List<Map<String, dynamic>>> getSalesHistory() async {

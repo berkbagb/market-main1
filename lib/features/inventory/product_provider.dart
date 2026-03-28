@@ -25,11 +25,11 @@ class ProductsNotifier extends StateNotifier<AsyncValue<List<Product>>> {
 
   // Satış sonrası stok yenileme - market_provider.dart'dan çağrılır
   Future<void> refreshAfterSale() async {
-    await loadProducts();
+    await getProductsWithCategoryNames();
     // Filtreleri invalidate et (arama/kategori reset)
     ref.invalidate(searchQueryProvider);
     ref.invalidate(selectedCategoryProvider);
-    dev.log("Stok satış sonrası yenilendi");
+    dev.log("Stok satış sonrası yenilendi (kategori isimli)");
   }
 
   // Veritabanından verileri çek
@@ -41,6 +41,17 @@ class ProductsNotifier extends StateNotifier<AsyncValue<List<Product>>> {
       dev.log("Ürünler DB'den yüklendi: ${_allProducts.length} adet");
     } catch (e, st) {
       state = AsyncValue.error(e, st);
+    }
+  }
+
+  Future<void> getProductsWithCategoryNames() async {
+    try {
+      final data = await DatabaseHelper.instance.getProducts();
+      _allProducts = data.map((e) => Product.fromMap(e)).toList();
+      _applyFilters();
+    } catch (e) {
+      dev.log("Kategori isimli ürün yüklenemedi: $e");
+      await loadProducts(); // Fallback
     }
   }
 

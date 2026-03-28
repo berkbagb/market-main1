@@ -6,6 +6,7 @@ import 'package:market/core/printer_service.dart';
 import '../settings/settings_provider.dart';
 import '../inventory/product_provider.dart';
 import 'dart:developer' as dev;
+import 'package:flutter/material.dart';
 
 // --- ARAYÜZ VE DURUM PROVIDERS ---
 final globalTaxProvider = StateProvider<double>((ref) => 20.0);
@@ -30,15 +31,20 @@ final salesHistoryProvider = FutureProvider<List<Map<String, dynamic>>>((
   return await DatabaseHelper.instance.getSalesHistory();
 });
 
+// --- HATA BURADAYDI: ARTIK TARİH PARAMETRELERİYLE ÇALIŞIYOR ---
 final topProductsProvider = FutureProvider<List<Map<String, dynamic>>>((
   ref,
 ) async {
-  return await DatabaseHelper.instance.getTopSellingProducts();
-});
+  final now = DateTime.now();
+  // Dashboard için son 30 günün en çok satanlarını getiriyoruz
+  final thirtyDaysAgo = now.subtract(const Duration(days: 30));
 
-// --- ÜRÜN YÖNETİMİ (NOTIFIER) ---
-// Shared productsProvider moved to ../inventory/product_provider.dart
-// Import and use from there
+  // DatabaseHelper'daki güncel fonksiyona tarihleri gönderiyoruz
+  return await DatabaseHelper.instance.getTopSellingProducts(
+    thirtyDaysAgo,
+    now,
+  );
+});
 
 // --- SEPET VE SATIŞ SİSTEMİ (NOTIFIER) ---
 final cartProvider =
@@ -50,7 +56,6 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
   final Ref ref;
   CartNotifier(this.ref) : super([]);
 
-  // Getters: Toplam Tutar ve Toplam Kâr
   double get totalAmount =>
       state.fold(0.0, (sum, item) => sum + (item['price'] * item['qty']));
 
@@ -60,31 +65,42 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
     return sum + ((sell - buy) * item['qty']);
   });
 
-  // Stok Kontrolü
   Future<bool> checkStock(String barcode, double requestedQty) async {
     final data = await DatabaseHelper.instance.getProductByBarcode(barcode);
     if (data == null) return false;
-    return (data['stock'] as num).toDouble() >= requestedQty;
+
+    // Veritabanındaki stok miktarını alıyoruz
+    final double currentStock = (data['stock'] as num).toDouble();
+
+    // İstenen miktar stoktan küçük veya eşitse true döner
+    return currentStock >= requestedQty;
   }
 
-  // Sepete Ekleme
   Future<bool> addToCart(String barcode) async {
-    final data = await DatabaseHelper.instance.getProductByBarcode(barcode);
+    final cleanBarcode = barcode.trim();
+    if (cleanBarcode.isEmpty) return false;
+
+    final data = await DatabaseHelper.instance.getProductByBarcode(
+      cleanBarcode,
+    );
     if (data == null) return false;
 
     final product = Product.fromMap(data);
-    final index = state.indexWhere((item) => item['barcode'] == barcode);
+    final index = state.indexWhere(
+      (item) => item['barcode'].toString().trim() == cleanBarcode,
+    );
     final currentQty = index != -1
         ? (state[index]['qty'] as num).toDouble()
         : 0.0;
 
-    // Stok Yetersizse ekleme yapma
     if (product.stock <= currentQty) return false;
 
     if (index != -1) {
       state = [
         for (int i = 0; i < state.length; i++)
-          i == index ? {...state[i], 'qty': state[i]['qty'] + 1} : state[i],
+          i == index
+              ? {...state[i], 'qty': (state[i]['qty'] as num) + 1}
+              : state[i],
       ];
     } else {
       state = [
@@ -95,6 +111,7 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
           'price': product.sellPrice,
           'buyPrice': product.buyPrice,
           'qty': 1.0,
+          'categoryIcon': data['icon'] ?? 'inventory_2',
         },
       ];
     }
@@ -110,20 +127,16 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
 
   void removeFromCart(String barcode) =>
       state = state.where((i) => i['barcode'] != barcode).toList();
-
   void clear() => state = [];
 
-  // SATIŞI TAMAMLA
   Future<void> completeSale(String method, {int? customerId}) async {
     if (state.isEmpty) return;
-
     final String finalMethod = _sanitizeMethod(method);
     final double profit = totalProfit;
     final double total = totalAmount;
     final cartSnapshot = List<Map<String, dynamic>>.from(state);
 
     try {
-      // BURASI ÇOK KRİTİK: await koymazsan veritabanı işlemi bitmeden alt satıra geçer!
       await DatabaseHelper.instance.completeSale(
         totalAmount: total,
         totalProfit: profit,
@@ -131,17 +144,10 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
         paymentMethod: finalMethod,
         customerId: finalMethod == "VERESİYE" ? customerId : null,
       );
-
       await Future.delayed(const Duration(milliseconds: 300));
-
-      // Satış veritabanına TAMAMEN yazıldıktan sonra buraya geçer.
       _printReceipt(cartSnapshot, total, finalMethod);
-
-      clear(); // Sepeti temizle
-
-      // ŞİMDİ GÜNCELLE: Veritabanı güncellendiği için artık taze veriyi çekebiliriz.
+      clear();
       _invalidateAll();
-      print("DEBUG: Satış bitti ve ekran yenileme tetiklendi.");
     } catch (e) {
       dev.log("Satış Tamamlama Hatası: $e");
       rethrow;
@@ -155,10 +161,12 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
     return "NAKİT";
   }
 
-  // Tüm ekranları (Dashboard, Ürün Listesi, Müşteriler) günceller
   void _invalidateAll() {
     ref.invalidate(salesHistoryProvider);
     ref.invalidate(todayStatsProvider);
+    ref.invalidate(
+      topProductsProvider,
+    ); // Satıştan sonra en çok satanları da tazele
     ref.read(productsProvider.notifier).refreshAfterSale();
     ref.read(customersProvider.notifier).refresh();
   }
@@ -184,12 +192,9 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
 }
 
 // --- ANALİTİK VE İSTATİSTİK PROVIDERS ---
-
-// Günlük Ciro ve Kâr
 final todayStatsProvider = FutureProvider<Map<String, double>>((ref) async {
   final sales = await ref.watch(salesHistoryProvider.future);
   final now = DateTime.now();
-
   double rev = 0;
   double prof = 0;
   for (var s in sales) {
@@ -201,23 +206,4 @@ final todayStatsProvider = FutureProvider<Map<String, double>>((ref) async {
     }
   }
   return {'revenue': rev, 'profit': prof};
-});
-
-// Haftalık Satış Grafiği Verisi
-final weeklySalesProvider = FutureProvider<List<double>>((ref) async {
-  final sales = await ref.watch(salesHistoryProvider.future);
-  final now = DateTime.now();
-  List<double> totals = List.filled(7, 0.0);
-
-  for (var s in sales) {
-    if (s['isReturned'] == 1 || s['createdAt'] == null) continue;
-    final d = DateTime.parse(s['createdAt']);
-    final diff = now.difference(d).inDays;
-
-    // Son 7 güne ait verileri dizine yerleştir
-    if (diff >= 0 && diff < 7) {
-      totals[6 - diff] += (s['totalAmount'] as num).toDouble();
-    }
-  }
-  return totals;
 });

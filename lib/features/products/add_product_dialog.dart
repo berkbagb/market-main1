@@ -23,28 +23,36 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
   final _minStockController = TextEditingController(text: "5.0");
 
   // State Değişkenleri
+  int? _selectedCategoryId;
   String _selectedUnit = "adet";
   int _selectedTax = 20;
-  String _selectedCategory = "Genel";
   double _calculatedMargin = 0.0;
+  double _netProfit = 0.0; // Anlık TL bazlı kâr
 
   @override
   void initState() {
     super.initState();
+    // Dinleyici ekleyerek her tuş vuruşunda hesaplama yapıyoruz
     _buyPriceController.addListener(_calculateProfit);
     _sellPriceController.addListener(_calculateProfit);
   }
 
   void _calculateProfit() {
-    final buy = double.tryParse(_buyPriceController.text) ?? 0;
-    final sell = double.tryParse(_sellPriceController.text) ?? 0;
-    if (buy > 0) {
-      setState(() {
-        _calculatedMargin = ((sell - buy) / buy) * 100;
-      });
-    } else {
-      setState(() => _calculatedMargin = 0.0);
-    }
+    // Virgülleri noktaya çevirerek parsing hatasını önlüyoruz
+    final buyText = _buyPriceController.text.replaceAll(',', '.');
+    final sellText = _sellPriceController.text.replaceAll(',', '.');
+
+    final buy = double.tryParse(buyText) ?? 0;
+    final sell = double.tryParse(sellText) ?? 0;
+
+    setState(() {
+      _netProfit = sell - buy;
+      if (buy > 0) {
+        _calculatedMargin = (_netProfit / buy) * 100;
+      } else {
+        _calculatedMargin = 0.0;
+      }
+    });
   }
 
   @override
@@ -60,36 +68,37 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
 
   Future<void> _saveProduct() async {
     if (_formKey.currentState!.validate()) {
-      final double buyPrice = double.tryParse(_buyPriceController.text) ?? 0.0;
+      final double buyPrice =
+          double.tryParse(_buyPriceController.text.replaceAll(',', '.')) ?? 0.0;
       final double sellPrice =
-          double.tryParse(_sellPriceController.text) ?? 0.0;
-      final double stock = double.tryParse(_stockController.text) ?? 0.0;
-      final double minStock = double.tryParse(_minStockController.text) ?? 5.0;
+          double.tryParse(_sellPriceController.text.replaceAll(',', '.')) ??
+          0.0;
+      final double stock =
+          double.tryParse(_stockController.text.replaceAll(',', '.')) ?? 0.0;
+      final double minStock =
+          double.tryParse(_minStockController.text.replaceAll(',', '.')) ?? 5.0;
 
       final newProduct = Product(
         id: null,
         barcode: _barcodeController.text.trim(),
         name: _nameController.text.trim(),
-        category: _selectedCategory,
+        categoryId: _selectedCategoryId,
         buyPrice: buyPrice,
         sellPrice: sellPrice,
-        stock: stock.toDouble(),
-        minStockLevel: minStock.toDouble(),
+        stock: stock,
+        minStockLevel: minStock,
         unit: _selectedUnit,
         taxRate: _selectedTax.toDouble(),
       );
 
       try {
         await ref.read(productsProvider.notifier).addProduct(newProduct);
-
         if (mounted) {
           Navigator.pop(context);
           _showSuccessSheet(newProduct.name);
         }
       } catch (e) {
-        if (mounted) {
-          _showErrorSnackBar("Kayıt sırasında hata oluştu: $e");
-        }
+        if (mounted) _showErrorSnackBar("Kayıt sırasında hata oluştu: $e");
       }
     }
   }
@@ -179,6 +188,7 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
                         "Alış (₺)",
                         Icons.south_east_rounded,
                         isNumber: true,
+                        isRequired: true,
                       ),
                     ),
                     const SizedBox(width: 16),
@@ -188,11 +198,15 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
                         "Satış (₺)",
                         Icons.north_east_rounded,
                         isNumber: true,
+                        isRequired: true,
                       ),
                     ),
                   ],
                 ),
+
+                // ANLIK KÂR GÖSTERGESİ
                 _buildProfitIndicator(),
+
                 const SizedBox(height: 24),
                 Row(
                   children: [
@@ -226,13 +240,14 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
                         "Mevcut Miktar",
                         Icons.inventory_2_outlined,
                         isNumber: true,
+                        isRequired: true,
                       ),
                     ),
                     const SizedBox(width: 16),
                     Expanded(
                       child: _buildField(
                         _minStockController,
-                        "Kritik Uyarı Sınırı",
+                        "Kritik Sınır",
                         Icons.notification_important_outlined,
                         isNumber: true,
                       ),
@@ -260,7 +275,7 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: primaryBlue.withValues(alpha: 0.1),
+                color: primaryBlue.withOpacity(0.1),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Icon(
@@ -271,7 +286,7 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
             ),
             const SizedBox(width: 16),
             Text(
-              "Ürün Envanter Kaydı",
+              "Envanter Kaydı",
               style: GoogleFonts.plusJakartaSans(
                 color: Colors.white,
                 fontSize: 24,
@@ -282,7 +297,7 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
         ),
         const SizedBox(height: 8),
         Text(
-          "Yeni ürünü tanımlayarak satışa hazır hale getirin.",
+          "Alış ve satış fiyatlarını girerek kârınızı anlık görün.",
           style: GoogleFonts.plusJakartaSans(
             color: Colors.white38,
             fontSize: 13,
@@ -324,30 +339,30 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
             : TextInputType.text,
         decoration: _inputDecoration(label, icon),
         validator: isRequired
-            ? (v) => (v == null || v.isEmpty) ? "Zorunlu" : null
+            ? (v) => (v == null || v.isEmpty) ? "Zorunlu alan" : null
             : null,
       ),
     );
   }
 
   Widget _buildCategoryDropdown(List<Map<String, dynamic>> categories) {
-    return DropdownButtonFormField<String>(
+    if (_selectedCategoryId == null && categories.isNotEmpty) {
+      _selectedCategoryId = categories.first['id'] as int?;
+    }
+    return DropdownButtonFormField<int>(
       dropdownColor: const Color(0xFF1E293B),
       style: const TextStyle(color: Colors.white),
       decoration: _inputDecoration("Kategori Seçimi", Icons.grid_view_rounded),
-      value: categories.any((c) => c['name'] == _selectedCategory)
-          ? _selectedCategory
-          : null,
+      value: _selectedCategoryId,
       items: categories
           .map(
-            (cat) => DropdownMenuItem<String>(
-              value: cat['name'].toString(),
+            (cat) => DropdownMenuItem<int>(
+              value: cat['id'] as int,
               child: Text(cat['name'].toString()),
             ),
           )
           .toList(),
-      onChanged: (value) =>
-          setState(() => _selectedCategory = value ?? "Genel"),
+      onChanged: (value) => setState(() => _selectedCategoryId = value),
     );
   }
 
@@ -376,7 +391,7 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
       prefixIcon: Icon(icon, size: 20, color: Colors.white24),
       labelStyle: const TextStyle(color: Colors.white30, fontSize: 13),
       filled: true,
-      fillColor: Colors.white.withValues(alpha: 0.02),
+      fillColor: Colors.white.withOpacity(0.02),
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(20),
@@ -384,7 +399,7 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(20),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+        borderSide: BorderSide(color: Colors.white.withOpacity(0.05)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(20),
@@ -394,36 +409,77 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
   }
 
   Widget _buildProfitIndicator() {
-    final bool isLoss = _calculatedMargin < 0;
+    final bool isLoss = _netProfit < 0;
+    final bool hasValue =
+        _buyPriceController.text.isNotEmpty &&
+        _sellPriceController.text.isNotEmpty;
+
+    if (!hasValue) return const SizedBox.shrink();
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
-      margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: (isLoss ? Colors.red : Colors.green).withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
+        color: (isLoss ? Colors.red : Colors.green).withOpacity(0.1),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: (isLoss ? Colors.red : Colors.green).withValues(alpha: 0.2),
+          color: (isLoss ? Colors.red : Colors.green).withOpacity(0.2),
         ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Column(
         children: [
-          Icon(
-            isLoss ? Icons.warning_amber_rounded : Icons.auto_graph_rounded,
-            size: 16,
-            color: isLoss ? Colors.redAccent : Colors.greenAccent,
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    isLoss ? Icons.trending_down : Icons.trending_up,
+                    size: 18,
+                    color: isLoss ? Colors.redAccent : Colors.greenAccent,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    isLoss ? "Zarar Durumu" : "Kâr Durumu",
+                    style: GoogleFonts.plusJakartaSans(
+                      color: isLoss ? Colors.redAccent : Colors.greenAccent,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                "${isLoss ? "" : "+"}${_netProfit.toStringAsFixed(2)} ₺ / birim",
+                style: GoogleFonts.plusJakartaSans(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 10),
-          Text(
-            isLoss
-                ? "Zararına Satış: %${_calculatedMargin.toStringAsFixed(1)}"
-                : "Tahmini Kâr: %${_calculatedMargin.toStringAsFixed(1)}",
-            style: GoogleFonts.plusJakartaSans(
-              color: isLoss ? Colors.redAccent : Colors.greenAccent,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-            ),
+          const Divider(color: Colors.white10, height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "Kâr Oranı (Marj)",
+                style: GoogleFonts.plusJakartaSans(
+                  color: Colors.white38,
+                  fontSize: 12,
+                ),
+              ),
+              Text(
+                "%${_calculatedMargin.toStringAsFixed(1)}",
+                style: GoogleFonts.plusJakartaSans(
+                  color: isLoss ? Colors.redAccent : Colors.greenAccent,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -436,15 +492,11 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
         Expanded(
           child: TextButton(
             onPressed: () => Navigator.pop(context),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-            ),
             child: Text(
               "İPTAL",
               style: GoogleFonts.plusJakartaSans(
                 color: Colors.white38,
                 fontWeight: FontWeight.bold,
-                letterSpacing: 1.2,
               ),
             ),
           ),
@@ -460,11 +512,10 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
               ),
-              elevation: 0,
             ),
             onPressed: _saveProduct,
             child: Text(
-              "ENVANTERİ GÜNCELLE",
+              "ENVANTERE EKLE",
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.w900,

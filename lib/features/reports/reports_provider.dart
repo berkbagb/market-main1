@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:market/core/database_helper.dart';
 import 'package:intl/intl.dart';
+import 'package:flutter/material.dart';
 
 // --- MODELLER ---
 
@@ -9,90 +10,102 @@ class ReportStats {
   final double totalProfit;
   final int totalSales;
   final Map<String, double> paymentBreakdown;
-  final List<Map<String, dynamic>> rawSales;
+  final List<TopProduct> topProducts;
 
   ReportStats({
     required this.totalRevenue,
     required this.totalProfit,
     required this.totalSales,
     required this.paymentBreakdown,
-    required this.rawSales,
+    required this.topProducts,
   });
 }
 
-// --- NOTIFIER ---
+class TopProduct {
+  final String name;
+  final int quantity;
+  final double total;
 
-class ReportsNotifier extends AsyncNotifier<ReportStats> {
-  @override
-  Future<ReportStats> build() async {
-    return _fetchReportData();
-  }
-
-  Future<ReportStats> _fetchReportData() async {
-    final db = await DatabaseHelper.instance.database;
-    final now = DateTime.now();
-    final todayStr = DateFormat('yyyy-MM-dd').format(now);
-
-    final List<Map<String, dynamic>> sales = await db.query(
-      'sales',
-      where: "createdAt LIKE ? AND isReturned = 0",
-      whereArgs: ["$todayStr%"],
-      orderBy: 'createdAt DESC',
-    );
-
-    double revenue = 0;
-    double profit = 0;
-
-    // UI'da "0" görünmesi için varsayılan değerleri baştan set ediyoruz
-    Map<String, double> breakdown = {
-      "NAKIT": 0.0,
-      "KART": 0.0,
-      "VERESIYE": 0.0,
-    };
-
-    for (var sale in sales) {
-      final double saleTotal = (sale['totalAmount'] as num?)?.toDouble() ?? 0.0;
-      final double saleProfit =
-          (sale['totalProfit'] as num?)?.toDouble() ?? 0.0;
-
-      revenue += saleTotal;
-      profit += saleProfit;
-
-      String method = sale['paymentMethod']
-          .toString()
-          .toUpperCase()
-          .replaceAll('İ', 'I')
-          .trim();
-
-      breakdown[method] = (breakdown[method] ?? 0.0) + saleTotal;
-    }
-
-    return ReportStats(
-      totalRevenue: revenue,
-      totalProfit: profit,
-      totalSales: sales.length,
-      paymentBreakdown: breakdown,
-      rawSales: sales,
-    );
-  }
-
-  Future<void> refresh() async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _fetchReportData());
-  }
+  TopProduct({required this.name, required this.quantity, required this.total});
 }
 
-// --- PROVIDER TANIMLARI ---
-
-final reportsProvider = AsyncNotifierProvider<ReportsNotifier, ReportStats>(() {
-  return ReportsNotifier();
+// --- ZAMAN ARALIĞI PROVIDER ---
+// Rapor sayfasındaki tarih filtresini tutar
+final reportFilterProvider = StateProvider<DateTimeRange>((ref) {
+  final now = DateTime.now();
+  return DateTimeRange(
+    start: DateTime(now.year, now.month, now.day, 0, 0),
+    end: DateTime(now.year, now.month, now.day, 23, 59),
+  );
 });
 
-/// Haftalık Grafik Verisi (Son 7 Günü Sıralı Getirir)
+// --- ANA RAPOR PROVIDER ---
+final reportsProvider = FutureProvider<ReportStats>((ref) async {
+  final range = ref.watch(reportFilterProvider);
+  final db = DatabaseHelper.instance;
+
+  // 1. Belirlenen tarih aralığındaki tüm satışları çek
+  final sales = await db.getSalesByRange(range.start, range.end);
+
+  // 2. En çok satan ürünleri çek
+  final topProductsData = await db.getTopSellingProducts(
+    range.start,
+    range.end,
+  );
+
+  double revenue = 0;
+  double profit = 0;
+
+  // Ödeme yöntemlerini standartlaştırıyoruz
+  Map<String, double> breakdown = {
+    "Nakit": 0.0,
+    "Kredi Kartı": 0.0,
+    "Veresiye": 0.0,
+  };
+
+  for (var sale in sales) {
+    final double saleTotal = (sale['totalAmount'] as num?)?.toDouble() ?? 0.0;
+    final double saleProfit = (sale['profit'] as num?)?.toDouble() ?? 0.0;
+
+    revenue += saleTotal;
+    profit += saleProfit;
+
+    // Veritabanından gelen ödeme yöntemini eşleştir
+    String method = sale['paymentMethod']?.toString() ?? 'Nakit';
+    if (method.toUpperCase().contains("NAKIT")) method = "Nakit";
+    if (method.toUpperCase().contains("KART")) method = "Kredi Kartı";
+    if (method.toUpperCase().contains("VERESİYE") ||
+        method.toUpperCase().contains("VERESIYE"))
+      method = "Veresiye";
+
+    breakdown[method] = (breakdown[method] ?? 0.0) + saleTotal;
+  }
+
+  // Ürün verilerini modele dönüştür
+  final productList = topProductsData
+      .map(
+        (p) => TopProduct(
+          name: p['productName'] ?? 'Bilinmeyen',
+          quantity: (p['totalQty'] as num? ?? 0).toInt(),
+          total: (p['totalSum'] as num? ?? 0)
+              .toDouble(), // Sorguda 'totalSum' dediğimiz için burası da öyle kalmalı
+        ),
+      )
+      .toList();
+
+  return ReportStats(
+    totalRevenue: revenue,
+    totalProfit: profit,
+    totalSales: sales.length,
+    paymentBreakdown: breakdown,
+    topProducts: productList,
+  );
+});
+
+// --- HAFTALIK GRAFİK PROVIDER ---
 final weeklyChartProvider = FutureProvider<List<double>>((ref) async {
   final db = await DatabaseHelper.instance.database;
 
-  // SQLite'da tarihleri günlere göre gruplayıp toplamları çekiyoruz
   final List<Map<String, dynamic>> res = await db.rawQuery('''
     SELECT 
       date(createdAt) as sale_date, 
@@ -103,7 +116,6 @@ final weeklyChartProvider = FutureProvider<List<double>>((ref) async {
     ORDER BY sale_date ASC
   ''');
 
-  // Grafiklerin doğru görünmesi için son 7 günün boş haritasını oluşturuyoruz
   Map<String, double> last7Days = {};
   for (int i = 6; i >= 0; i--) {
     final date = DateTime.now().subtract(Duration(days: i));
@@ -111,7 +123,6 @@ final weeklyChartProvider = FutureProvider<List<double>>((ref) async {
     last7Days[dateStr] = 0.0;
   }
 
-  // Veritabanından gelen verileri haritaya yerleştiriyoruz
   for (var row in res) {
     final String? date = row['sale_date']?.toString();
     if (date != null && last7Days.containsKey(date)) {

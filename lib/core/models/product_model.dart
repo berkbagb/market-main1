@@ -6,11 +6,12 @@ class Product {
   final double sellPrice;
   final double stock;
   final double minStockLevel;
-  final String category; // Eskisi kalsın (Görünüm için)
-  final int? categoryId; // 1. BURASI YENİ: Veritabanı ilişkisi için
+  final String category;
+  final int? categoryId;
   final String unit;
   final double taxRate;
   final DateTime? createdAt;
+  final String categoryName; // JOIN'den gelen kategori ismi
 
   Product({
     this.id,
@@ -21,10 +22,11 @@ class Product {
     required this.stock,
     this.minStockLevel = 5.0,
     this.category = 'Genel',
-    this.categoryId, // 2. BURASI YENİ
+    this.categoryId,
     this.unit = 'Adet',
     this.taxRate = 20.0,
     this.createdAt,
+    this.categoryName = 'Genel', // Default
   });
 
   Product copyWith({
@@ -36,10 +38,11 @@ class Product {
     double? stock,
     double? minStockLevel,
     String? category,
-    int? categoryId, // 3. BURASI YENİ
+    int? categoryId,
     String? unit,
     double? taxRate,
     DateTime? createdAt,
+    String? categoryName,
   }) {
     return Product(
       id: id ?? this.id,
@@ -50,10 +53,11 @@ class Product {
       stock: stock ?? this.stock,
       minStockLevel: minStockLevel ?? this.minStockLevel,
       category: category ?? this.category,
-      categoryId: categoryId ?? this.categoryId, // 4. BURASI YENİ
+      categoryId: categoryId ?? this.categoryId,
       unit: unit ?? this.unit,
       taxRate: taxRate ?? this.taxRate,
       createdAt: createdAt ?? this.createdAt,
+      categoryName: categoryName ?? this.categoryName,
     );
   }
 
@@ -66,15 +70,12 @@ class Product {
       'sellPrice': sellPrice,
       'stock': stock,
       'minStockLevel': minStockLevel,
-      'category': category,
-      'categoryId': categoryId, // 5. BURASI YENİ
+      'categoryId': categoryId,
       'unit': unit,
       'taxRate': taxRate,
       'createdAt': createdAt?.toIso8601String(),
     };
   }
-
-  String get categoryName => category;
 
   factory Product.fromMap(Map<String, dynamic> map) {
     return Product(
@@ -92,6 +93,7 @@ class Product {
       createdAt: map['createdAt'] != null
           ? DateTime.parse(map['createdAt'])
           : null,
+      categoryName: map['categoryName'] ?? 'Genel', // JOIN'den gelen
     );
   }
 }

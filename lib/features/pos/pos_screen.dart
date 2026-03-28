@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:market/core/utils/icon_helper.dart';
+import 'package:market/features/inventory/product_provider.dart';
 import 'package:market/core/theme.dart';
 import 'package:market/core/widgets/base_scaffold.dart';
 import 'package:market/core/widgets/glass_card.dart';
-import 'package:market/features/pos/market_provider.dart';
+import 'package:market/features/pos/market_provider.dart' hide categoryProvider;
 import 'package:market/features/settings/settings_provider.dart';
 import 'package:market/features/customers/customer_provider.dart';
+import 'package:market/core/database_helper.dart';
 
 class PosScreen extends ConsumerStatefulWidget {
   const PosScreen({super.key});
@@ -28,9 +31,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     super.dispose();
   }
 
-  void _handleBarcodeSubmit(String value) async {
+  void _handleBarcodeSubmit(String value, {dynamic product}) async {
     if (value.isEmpty) return;
+
+    // Eğer ürün nesnesi varsa direkt onu, yoksa barkodla ara
     final success = await ref.read(cartProvider.notifier).addToCart(value);
+
     if (!success) {
       _showSnack("Ürün bulunamadı veya stok yetersiz!", isError: true);
     } else {
@@ -73,10 +79,13 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final cartNotifier = ref.watch(cartProvider.notifier);
     final store = ref.watch(settingsProvider);
 
+    // YENİ: Süzülmüş ürünleri izleyelim
+    final productsAsync = ref.watch(productsProvider);
+
     return MarketScaffold(
       body: Row(
         children: [
-          // SOL TARAF: Sepet Akışı
+          // SOL TARAF: Sepet ve Hızlı Ürün Seçimi
           Expanded(
             flex: 3,
             child: Padding(
@@ -86,8 +95,29 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 children: [
                   _buildHeader(store.name),
                   const SizedBox(height: 24),
-                  _buildBarcodeField(),
+                  _buildBarcodeField(), // Senin mevcut barkod alanın
+
                   const SizedBox(height: 16),
+
+                  // 1. YENİ: Kategori Şeridi
+                  _buildCategoryFilter(ref),
+
+                  const SizedBox(height: 16),
+
+                  // 2. YENİ: Hızlı Ürün Seçim Izgarası (Grid)
+                  SizedBox(
+                    height: 200, // Yüksekliği ihtiyacına göre ayarla
+                    child: productsAsync.when(
+                      data: (products) => _buildQuickProductGrid(products),
+                      loading: () =>
+                          const Center(child: CircularProgressIndicator()),
+                      error: (e, _) => Text("Hata: $e"),
+                    ),
+                  ),
+
+                  const Divider(height: 40, color: Colors.white10),
+
+                  // SEPET LİSTESİ (Senin mevcut listen)
                   Expanded(
                     child: cartItems.isEmpty
                         ? _buildEmptyState()
@@ -97,10 +127,375 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               ),
             ),
           ),
-          // SAĞ TARAF: Ödeme Paneli
+          // SAĞ TARAF: Ödeme Paneli (Olduğu gibi kalıyor)
           SizedBox(width: 420, child: _buildSidePanel(cartItems, cartNotifier)),
         ],
       ),
+    );
+  }
+
+  Widget _buildCategoryFilter(WidgetRef ref) {
+    final categoriesAsync = ref.watch(categoryProvider);
+    final selectedCatId = ref.watch(selectedCategoryProvider);
+
+    return categoriesAsync.when(
+      data: (categories) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            // 1. "Tümü" Butonu (ID'si 0 veya -1 olsun, menü açılmasını engelleyeceğiz)
+            _categoryChip(
+              id: -1,
+              label: "Tümü",
+              iconName: null,
+              isSelected: selectedCatId == null,
+              onTap: () =>
+                  ref.read(productsProvider.notifier).filterByCategory(null),
+            ),
+
+            // 2. Veritabanından gelen kategoriler
+            ...categories.map(
+              (cat) => _categoryChip(
+                id: cat['id'], // VERİTABANINDAN GELEN ID BURADA PASLANIYOR
+                label: cat['name'],
+                iconName: cat['icon'],
+                isSelected: selectedCatId == cat['id'],
+                onTap: () => ref
+                    .read(productsProvider.notifier)
+                    .filterByCategory(cat['id']),
+              ),
+            ),
+
+            // 3. Yeni Kategori Ekleme Butonu
+            _addCategoryChip(onTap: () => _openAddCategoryDialog(context, ref)),
+          ],
+        ),
+      ),
+      loading: () => const LinearProgressIndicator(),
+      error: (_, __) => const SizedBox(),
+    );
+  }
+
+  void _openAddCategoryDialog(BuildContext context, WidgetRef ref) {
+    final controller = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          "Yeni Kategori Ekle",
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: InputDecoration(
+            hintText: "Kategori Adı (Örn: Kasap)",
+            hintStyle: TextStyle(color: Colors.white.withOpacity(0.3)),
+            enabledBorder: const UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.white24),
+            ),
+            focusedBorder: const UnderlineInputBorder(
+              borderSide: BorderSide(color: MarketTheme.primary),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("İptal", style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final name = controller.text.trim();
+              if (name.isNotEmpty) {
+                // VERİTABANI KAYDI:
+                // 'categories' tablosuna ismi ve varsayılan bir ikonu ekliyoruz
+                await DatabaseHelper.instance.insert('categories', {
+                  'name': name,
+                  'icon': 'grid_view_rounded', // Varsayılan ikon
+                });
+
+                // Provider'ı geçersiz kıl ki arayüz kendini yenilesin
+                ref.invalidate(categoryProvider);
+
+                if (context.mounted) {
+                  Navigator.pop(context);
+                  _showSnack("$name kategorisi eklendi.");
+                }
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: MarketTheme.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text("Ekle"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _addCategoryChip({required VoidCallback onTap}) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, right: 12), // Sona biraz boşluk
+      child: ActionChip(
+        avatar: const Icon(
+          Icons.add_circle_outline_rounded,
+          size: 20,
+          color: MarketTheme.primary,
+        ),
+        label: const Text("Yeni"),
+        onPressed: onTap,
+        backgroundColor: MarketTheme.primary.withOpacity(0.1),
+        labelStyle: const TextStyle(
+          color: MarketTheme.primary,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: MarketTheme.primary.withOpacity(0.3)),
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryChip({
+    required int id, // ID ekledik ki silebilelim
+    required String label,
+    String? iconName,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onLongPress: () => _showCategoryOptions(
+          context,
+          ref,
+          id,
+          label,
+        ), // Uzun basınca menü aç
+        child: ActionChip(
+          avatar: iconName != null
+              ? Icon(
+                  IconHelper.getIcon(iconName),
+                  size: 18,
+                  color: isSelected ? Colors.white : MarketTheme.primary,
+                )
+              : null,
+          label: Text(label),
+          onPressed: onTap,
+          backgroundColor: isSelected
+              ? MarketTheme.primary
+              : Colors.white.withOpacity(0.05),
+          labelStyle: TextStyle(
+            color: isSelected ? Colors.white : Colors.white60,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showCategoryOptions(
+    BuildContext context,
+    WidgetRef ref,
+    int catId,
+    String currentName,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E293B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Text(
+              "$currentName Kategorisi",
+              style: const TextStyle(
+                color: Colors.white70,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.edit_outlined, color: Colors.blueAccent),
+            title: const Text("Düzenle", style: TextStyle(color: Colors.white)),
+            onTap: () {
+              Navigator.pop(context);
+              _openEditCategoryDialog(context, ref, catId, currentName);
+            },
+          ),
+          ListTile(
+            leading: const Icon(
+              Icons.delete_outline_rounded,
+              color: Colors.redAccent,
+            ),
+            title: const Text(
+              "Kategoriyi Sil",
+              style: TextStyle(color: Colors.white),
+            ),
+            subtitle: const Text(
+              "Bu kategoriye ait ürünler silinmez.",
+              style: TextStyle(color: Colors.white38, fontSize: 11),
+            ),
+            onTap: () async {
+              // Silme işlemi
+              await DatabaseHelper.instance.update(
+                'products',
+                {'categoryId': null},
+                where: 'categoryId = ?',
+                whereArgs: [catId],
+              );
+              await DatabaseHelper.instance.delete(
+                'categories',
+                where: 'id = ?',
+                whereArgs: [catId],
+              );
+              ref.invalidate(productsProvider);
+              ref.invalidate(categoryProvider);
+              if (context.mounted) Navigator.pop(context);
+              _showSnack("Kategori silindi", isError: true);
+            },
+          ),
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+
+  void _openEditCategoryDialog(
+    BuildContext context,
+    WidgetRef ref,
+    int catId,
+    String currentName,
+  ) {
+    final controller = TextEditingController(text: currentName);
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text(
+          "Kategoriyi Düzenle",
+          style: TextStyle(color: Colors.white),
+        ),
+        content: TextField(
+          controller: controller,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.white24),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("İptal"),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              if (controller.text.isNotEmpty) {
+                await DatabaseHelper.instance.update(
+                  'categories',
+                  {'name': controller.text.trim()},
+                  where: 'id = ?',
+                  whereArgs: [catId],
+                );
+                ref.invalidate(categoryProvider);
+                if (context.mounted) Navigator.pop(context);
+              }
+            },
+            child: const Text("Güncelle"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProductIcon(String? iconName) {
+    // Parametre ekledik
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: MarketTheme.primary.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(
+        IconHelper.getIcon(iconName), // Ürünün kategorisine göre ikon basar
+        color: MarketTheme.primary,
+        size: 20,
+      ),
+    );
+  }
+
+  Widget _buildQuickProductGrid(List products) {
+    if (products.isEmpty) return const Center(child: Text("Ürün bulunamadı"));
+
+    return GridView.builder(
+      scrollDirection:
+          Axis.horizontal, // Yatayda kaysın ki sepeti aşağı itmesin
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2, // 2 satır yapalım
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+        childAspectRatio: 0.6,
+      ),
+      itemCount: products.length,
+      itemBuilder: (context, index) {
+        final p = products[index]; // O anki ürünü yakala
+        return InkWell(
+          onTap: () {
+            print(
+              "Tıklanan Ürün: ${p.name} - Barkod: ${p.barcode}",
+            ); // Debug için ekle
+            _handleBarcodeSubmit(p.barcode); // Berk'in barkodunu gönderir
+          },
+          child: GlassCard(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.add_shopping_cart,
+                  size: 20,
+                  color: MarketTheme.primary,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  "${p.sellPrice} ₺",
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: MarketTheme.accent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -192,7 +587,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             child: Row(
               children: [
-                _buildProductIcon(),
+                _buildProductIcon(item['categoryIcon']),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(
@@ -239,21 +634,6 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           ),
         );
       },
-    );
-  }
-
-  Widget _buildProductIcon() {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: MarketTheme.primary.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: const Icon(
-        Icons.inventory_2_outlined,
-        color: MarketTheme.primary,
-        size: 20,
-      ),
     );
   }
 
