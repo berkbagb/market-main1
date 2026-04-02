@@ -35,12 +35,15 @@ dependencies:
   mobile_scanner: 5.2.2 
 
   # Yazıcı ve Çıktı
-  blue_thermal_printer: ^1.2.3 
+  # blue_thermal_printer: ^1.2.3 
   esc_pos_utils_plus: ^2.0.3     
+
+  network_info_plus: ^5.0.1
 
   # Araçlar
   intl: ^0.19.0
-  window_manager: ^0.4.3
+  http: ^1.2.2
+# window_manager: ^0.4.3
   pdf: ^3.12.0
   printing: ^5.14.3
 

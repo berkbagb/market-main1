@@ -92,6 +92,7 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
     final currentQty = index != -1
         ? (state[index]['qty'] as num).toDouble()
         : 0.0;
+    final currentUnit = product.unit; // For new items, use from DB
 
     if (product.stock <= currentQty) return false;
 
@@ -108,6 +109,7 @@ class CartNotifier extends StateNotifier<List<Map<String, dynamic>>> {
         {
           'barcode': product.barcode,
           'name': product.name,
+          'unit': product.unit,
           'price': product.sellPrice,
           'buyPrice': product.buyPrice,
           'qty': 1.0,

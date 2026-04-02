@@ -1,15 +1,29 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:market/core/utils/icon_helper.dart';
-import 'package:market/features/inventory/product_provider.dart';
+import 'package:http/http.dart' as http;
+import 'dart:io';
+
+// Kendi dosyaların (Yolları projenin yapısına göre kontrol et)
+import 'package:market/core/database_helper.dart';
+import 'package:market/core/platform_helper.dart';
+
+import 'package:market/core/services/barcode_relay_service.dart';
 import 'package:market/core/theme.dart';
+import 'package:market/core/utils/icon_helper.dart';
 import 'package:market/core/widgets/base_scaffold.dart';
 import 'package:market/core/widgets/glass_card.dart';
+import 'package:market/features/customers/customer_provider.dart';
+import 'package:market/features/inventory/product_provider.dart';
 import 'package:market/features/pos/market_provider.dart' hide categoryProvider;
 import 'package:market/features/settings/settings_provider.dart';
-import 'package:market/features/customers/customer_provider.dart';
-import 'package:market/core/database_helper.dart';
+
+// Az önce oluşturduğumuz servis ve görünüm
+import '../../core/services/connection_service.dart';
+
+// import 'package:network_info_plus/network_info_plus.dart';
+import 'barcode_scanner_view.dart';
 
 class PosScreen extends ConsumerStatefulWidget {
   const PosScreen({super.key});
@@ -58,6 +72,101 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     });
   }
 
+  void _showServerDialog(BuildContext context) {
+    final ip = ConnectionService.getServerAddress(); // Sync call for simplicity
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => AlertDialog(
+        backgroundColor: Colors.black87,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Row(
+          children: [
+            Icon(Icons.wifi, color: Colors.green, size: 28),
+            SizedBox(width: 12),
+            Text(
+              "Scanner Hazır!",
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        content: FutureBuilder<String>(
+          future: _getLocalIp(),
+          builder: (context, snapshot) {
+            if (!snapshot.hasData)
+              return const CircularProgressIndicator(color: Colors.green);
+            final ip = snapshot.data!;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  "Telefon kodunu okut:",
+                  style: TextStyle(color: Colors.white70, fontSize: 16),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: Colors.green.withValues(alpha: 0.5),
+                      width: 2,
+                    ),
+                  ),
+                  child: SelectableText(
+                    '$ip:8080',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  "Telefonda bu kodu Setup ekranına gir",
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.54)),
+                ),
+              ],
+            );
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("KAPAT", style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Future<String> _getLocalIp() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+      );
+      String? ip;
+      for (var interface in interfaces) {
+        for (var addr in interface.addresses) {
+          if (!addr.isLoopback && addr.address.startsWith('192.168.')) {
+            ip = addr.address;
+            break;
+          }
+        }
+        if (ip != null) break;
+      }
+      return ip ?? '127.0.0.1';
+    } catch (e) {
+      return '127.0.0.1';
+    }
+  }
+
   void _showSnack(String message, {bool isError = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -79,10 +188,57 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final cartNotifier = ref.watch(cartProvider.notifier);
     final store = ref.watch(settingsProvider);
 
+    // Scanner relay
+    ref.listen(barcodeRelayProvider, (previous, next) {
+      next.whenData((barcode) {
+        if (barcode != null && barcode.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _handleBarcodeSubmit(barcode);
+          });
+        }
+      });
+    });
+
     // YENİ: Süzülmüş ürünleri izleyelim
     final productsAsync = ref.watch(productsProvider);
 
     return MarketScaffold(
+      floatingActionButton: Builder(
+        builder: (context) {
+          final relayState = ref.watch(barcodeRelayProvider);
+          final notifier = ref.read(barcodeRelayProvider.notifier);
+
+          bool isActive = relayState.hasValue && relayState.value != null;
+          bool isError = relayState.hasError;
+
+          return FloatingActionButton.extended(
+            onPressed: isError
+                ? null
+                : () async {
+                    if (isActive) {
+                      await notifier.stopServer();
+                      if (!mounted) return;
+                      _showSnack("🔌 Scanner kapandı");
+                    } else {
+                      await notifier.startServer();
+                      if (!mounted) return;
+                      _showSnack("📶 Scanner aktif ✓");
+                      _showServerDialog(context);
+                    }
+                  },
+            backgroundColor: isActive
+                ? Colors.green.shade600
+                : Colors.blue.shade600,
+            foregroundColor: Colors.white,
+            icon: Icon(isActive ? Icons.wifi : Icons.wifi_find),
+            label: Text(
+              isActive ? "AKTİF" : "SCANNER",
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            tooltip: isError ? relayState.error.toString() : null,
+          );
+        },
+      ),
       body: Row(
         children: [
           // SOL TARAF: Sepet ve Hızlı Ürün Seçimi
@@ -176,6 +332,73 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     );
   }
 
+  // Barkod okunduğunda tetiklenen fonksiyonun içine ekle:
+  void onBarcodeRead(String code) async {
+    // Eğer okunan kod içinde ":" varsa (192.168.1.37:8080 gibi), bu bir kurulum kodudur.
+    if (code.contains(':') && code.split('.').length > 2) {
+      await ConnectionService.setServerAddress(code);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text("Bilgisayara bağlandı: $code")));
+      return; // Kurulum bitti, aşağıya (satış işlemine) geçme.
+    }
+
+    // Normal barkod okuma işlemi (Masaüstüne gönder)
+    _sendBarcodeToDesktop(code);
+  }
+
+  void onBarcodeScanned(String code) async {
+    // 1. Durum: Eğer okunan kod bir IP adresi formatındaysa (Kurulum yap)
+    if (code.contains(':') && code.contains('.')) {
+      await ConnectionService.setServerAddress(code);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Bağlantı Başarılı: $code"),
+          backgroundColor: Colors.green,
+        ),
+      );
+      return; // Kurulum bitti, sunucuya barkod olarak gönderme
+    }
+
+    // 2. Durum: Normal Barkod (Sunucuya Gönder)
+    final address = await ConnectionService.getServerAddress();
+    if (address != null) {
+      try {
+        await http.post(
+          Uri.parse('http://$address/scan'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'barcode': code}),
+        );
+      } catch (e) {
+        debugPrint("Gönderim hatası: $e");
+      }
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Önce bilgisayardaki QR'ı okutun!")),
+      );
+    }
+  }
+
+  void _sendBarcodeToDesktop(String barcode) async {
+    final address = await ConnectionService.getServerAddress();
+    if (address == null) {
+      debugPrint("Hata: Önce bilgisayardaki QR kodu okutun!");
+      return;
+    }
+
+    try {
+      final response = await http.post(
+        Uri.parse('http://$address/scan'),
+        headers: {'Content-Type': 'application/json'},
+        body: '{"barcode": "$barcode"}',
+      );
+      debugPrint("Sunucu yanıtı: ${response.statusCode}");
+    } catch (e) {
+      debugPrint("Gönderim hatası: $e");
+    }
+  }
+
   void _openAddCategoryDialog(BuildContext context, WidgetRef ref) {
     final controller = TextEditingController();
 
@@ -194,7 +417,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           style: const TextStyle(color: Colors.white),
           decoration: InputDecoration(
             hintText: "Kategori Adı (Örn: Kasap)",
-            hintStyle: TextStyle(color: Colors.white.withOpacity(0.3)),
+            hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3)),
             enabledBorder: const UnderlineInputBorder(
               borderSide: BorderSide(color: Colors.white24),
             ),
@@ -250,7 +473,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         ),
         label: const Text("Yeni"),
         onPressed: onTap,
-        backgroundColor: MarketTheme.primary.withOpacity(0.1),
+        backgroundColor: MarketTheme.primary.withValues(alpha: 0.1),
         labelStyle: const TextStyle(
           color: MarketTheme.primary,
           fontSize: 12,
@@ -258,7 +481,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: MarketTheme.primary.withOpacity(0.3)),
+          side: BorderSide(color: MarketTheme.primary.withValues(alpha: 0.3)),
         ),
       ),
     );
@@ -292,7 +515,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           onPressed: onTap,
           backgroundColor: isSelected
               ? MarketTheme.primary
-              : Colors.white.withOpacity(0.05),
+              : Colors.white.withValues(alpha: 0.05),
           labelStyle: TextStyle(
             color: isSelected ? Colors.white : Colors.white60,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
@@ -431,7 +654,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: MarketTheme.primary.withOpacity(0.1),
+        color: MarketTheme.primary.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Icon(
@@ -459,7 +682,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         final p = products[index]; // O anki ürünü yakala
         return InkWell(
           onTap: () {
-            print(
+            debugPrint(
               "Tıklanan Ürün: ${p.name} - Barkod: ${p.barcode}",
             ); // Debug için ekle
             _handleBarcodeSubmit(p.barcode); // Berk'in barkodunu gönderir
@@ -552,22 +775,56 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   }
 
   Widget _buildBarcodeField() {
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      child: TextField(
-        controller: _barcodeController,
-        focusNode: _barcodeFocusNode,
-        autofocus: true,
-        onSubmitted: _handleBarcodeSubmit,
-        decoration: InputDecoration(
-          hintText: "Barkod okutun veya ürün arayın...",
-          prefixIcon: const Icon(Icons.qr_code_scanner_rounded, size: 24),
-          filled: false,
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
+    return Column(
+      children: [
+        GlassCard(
+          padding: EdgeInsets.zero,
+          child: TextField(
+            controller: _barcodeController,
+            focusNode: _barcodeFocusNode,
+            autofocus: true,
+            onSubmitted: _handleBarcodeSubmit,
+            decoration: InputDecoration(
+              hintText: "Barkod okutun veya ürün arayın...",
+              prefixIcon: const Icon(Icons.qr_code_scanner_rounded, size: 24),
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.camera_alt, color: MarketTheme.primary),
+                onPressed: () {
+                  if (!PlatformHelper.isMobile) {
+                    _showSnack(
+                      "Kamera sadece mobil cihazlarda!",
+                      isError: true,
+                    );
+                    return;
+                  }
+                  Navigator.of(context)
+                      .push(
+                        PageRouteBuilder(
+                          pageBuilder:
+                              (context, animation, secondaryAnimation) =>
+                                  BarcodeScannerView(
+                                    onBarcodeDetected: (code) =>
+                                        _handleBarcodeSubmit(code),
+                                  ),
+                          transitionsBuilder:
+                              (context, animation, secondaryAnimation, child) =>
+                                  FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  ),
+                        ),
+                      )
+                      .then((_) => _barcodeFocusNode.requestFocus());
+                },
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 16,
+              ),
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -613,12 +870,14 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 _buildQtyController(item, notifier),
                 const SizedBox(width: 24),
                 Text(
-                  "${(item['price'] * item['qty']).toStringAsFixed(2)} ₺",
+                  "${(item['price'] * item['qty']).toStringAsFixed(2)} ₺ / ${item['unit'] ?? 'Adet'}",
                   style: const TextStyle(
                     fontWeight: FontWeight.w900,
                     fontSize: 18,
                     color: MarketTheme.accent,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(width: 8),
                 IconButton(
@@ -638,34 +897,106 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   }
 
   Widget _buildQtyController(Map item, CartNotifier notifier) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          _qtyBtn(
-            Icons.remove,
-            () => notifier.updateQuantity(
-              item['barcode'],
-              (item['qty'] - 1).clamp(1.0, 99.0),
+    final unit = item['unit'] ?? 'Adet';
+    final qty = (item['qty'] as double);
+    final needsFraction = ['Kg', 'Gr', 'Lt', 'Ml'].contains(unit);
+
+    if (needsFraction) {
+      final qtyController = TextEditingController(text: qty.toStringAsFixed(2));
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.2),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.remove, size: 16, color: Colors.red),
+              onPressed: () {
+                final step = (unit == 'Gr' || unit == 'Ml') ? 0.001 : 0.01;
+                final newQty = (qty - step).clamp(0.001, 999.0);
+                qtyController.text = newQty.toStringAsFixed(
+                  (unit == 'Gr' || unit == 'Ml') ? 3 : 2,
+                );
+                notifier.updateQuantity(item['barcode'], newQty);
+              },
             ),
-          ),
-          Text(
-            "${item['qty'].toInt()}",
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-          ),
-          _qtyBtn(Icons.add, () async {
-            if (await notifier.checkStock(item['barcode'], item['qty'] + 1)) {
-              notifier.updateQuantity(item['barcode'], item['qty'] + 1);
-            } else {
-              _showSnack("Stok yetersiz!", isError: true);
-            }
-          }),
-        ],
-      ),
-    );
+            SizedBox(
+              width: 60,
+              child: TextField(
+                controller: qtyController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                onChanged: (value) {
+                  final newQty = double.tryParse(value) ?? qty;
+                  notifier.updateQuantity(item['barcode'], newQty);
+                },
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.add, size: 16, color: MarketTheme.primary),
+              onPressed: () async {
+                final step = (unit == 'Gr' || unit == 'Ml') ? 0.001 : 0.01;
+                final newQty = qty + step;
+                if (await notifier.checkStock(item['barcode'], newQty)) {
+                  qtyController.text = newQty.toStringAsFixed(
+                    (unit == 'Gr' || unit == 'Ml') ? 3 : 2,
+                  );
+                  notifier.updateQuantity(item['barcode'], newQty);
+                } else {
+                  _showSnack("Stok yetersiz!", isError: true);
+                }
+              },
+            ),
+            const SizedBox(width: 4),
+            Text(unit, style: TextStyle(fontSize: 12, color: Colors.white70)),
+          ],
+        ),
+      );
+    } else {
+      // Eski butonlar adet için
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.2),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            _qtyBtn(
+              Icons.remove,
+              () => notifier.updateQuantity(
+                item['barcode'],
+                (qty - 1).clamp(1.0, 99.0),
+              ),
+            ),
+            Text(
+              "${qty.toInt()}",
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+            ),
+            _qtyBtn(Icons.add, () async {
+              if (await notifier.checkStock(item['barcode'], qty + 1)) {
+                notifier.updateQuantity(item['barcode'], qty + 1);
+              } else {
+                _showSnack("Stok yetersiz!", isError: true);
+              }
+            }),
+            const SizedBox(width: 4),
+            Text('Adet', style: TextStyle(fontSize: 12, color: Colors.white70)),
+          ],
+        ),
+      );
+    }
   }
 
   Widget _qtyBtn(IconData icon, VoidCallback onTap) {

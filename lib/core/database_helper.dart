@@ -314,14 +314,34 @@ class DatabaseHelper {
 
   // --- RAPORLAMA ---
 
+  Future<List<Map<String, dynamic>>> getDailyReport(DateTime date) async {
+    final db = await instance.database;
+    // Tarihi veritabanındaki formatla eşitle (YYYY-MM-DD)
+    final dateStr =
+        "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
+
+    return await db.rawQuery(
+      '''
+    SELECT 
+      paymentMethod, 
+      SUM(quantity) as totalQty,
+      SUM(price * quantity) as totalSum 
+    FROM sale_items 
+    WHERE createdAt LIKE ?
+    GROUP BY paymentMethod
+  ''',
+      ['$dateStr%'],
+    );
+  }
+
   Future<List<Map<String, dynamic>>> getTopSellingProducts(
     DateTime start,
     DateTime end,
   ) async {
     final db = await instance.database;
 
-    // Tablondaki gerçek sütun isimlerini kullanıyoruz:
-    // 'price' (birim fiyat) ve 'quantity' (miktar)
+    // HATA BURADAYDI: Olmayan 'totalPrice' kolonunu SUM yapmaya çalışıyorduk.
+    // ÇÖZÜM: (price * quantity) işlemini SQL içinde yapıp 'totalSum' ismini veriyoruz.
     return await db.rawQuery(
       '''
     SELECT 
@@ -329,9 +349,6 @@ class DatabaseHelper {
       SUM(quantity) as totalQty, 
       SUM(price * quantity) as totalSum 
     FROM sale_items 
-    -- Eğer sale_items tablosunda createdAt yoksa, satış zamanını 
-    -- kontrol etmek için sales tablosuyla JOIN yapmamız gerekebilir.
-    -- Şimdilik hata almamak için WHERE kısmını sales üzerinden bağlayalım:
     WHERE saleId IN (
       SELECT id FROM sales WHERE createdAt BETWEEN ? AND ?
     )

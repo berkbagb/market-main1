@@ -2,10 +2,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:market/core/platform_helper.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:market/main_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-
+import 'package:market/features/setup/setup_screen.dart';
 // Core & Theme importları
 import 'package:market/core/theme.dart';
 
@@ -28,22 +29,12 @@ void main() async {
 
     // Yerelleştirme ve Pencere Yönetimi
     await initializeDateFormatting('tr_TR', null);
-    await windowManager.ensureInitialized();
+    // windowManager.ensureInitialized(); // desktop only
 
-    const windowOptions = WindowOptions(
-      size: Size(1360, 850),
-      minimumSize: Size(1100, 750),
-      center: true,
-      title: "BERK MARKET - POS PRO",
-      backgroundColor: Colors.transparent,
-      skipTaskbar: false,
-      titleBarStyle: TitleBarStyle.normal,
-    );
-
-    await windowManager.waitUntilReadyToShow(windowOptions, () async {
-      await windowManager.show();
-      await windowManager.focus();
-    });
+    // Window manager - desktop only (commented for mobile)
+    if (PlatformHelper.isDesktop) {
+      // Desktop window config skipped for mobile compatibility
+    }
 
     // Local Storage (Hive)
     await Hive.initFlutter();

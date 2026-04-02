@@ -56,7 +56,7 @@ final reportsProvider = FutureProvider<ReportStats>((ref) async {
   double revenue = 0;
   double profit = 0;
 
-  // Ödeme yöntemlerini standartlaştırıyoruz
+  // Ödeme yöntemlerini standartlaştırıyoruz - DUPLICATE NAKIT FIX
   Map<String, double> breakdown = {
     "Nakit": 0.0,
     "Kredi Kartı": 0.0,
@@ -65,21 +65,40 @@ final reportsProvider = FutureProvider<ReportStats>((ref) async {
 
   for (var sale in sales) {
     final double saleTotal = (sale['totalAmount'] as num?)?.toDouble() ?? 0.0;
-    final double saleProfit = (sale['profit'] as num?)?.toDouble() ?? 0.0;
+    final double saleProfit =
+        (sale['totalProfit'] as num?)?.toDouble() ?? 0.0; // DB field uyumu
 
     revenue += saleTotal;
     profit += saleProfit;
 
-    // Veritabanından gelen ödeme yöntemini eşleştir
-    String method = sale['paymentMethod']?.toString() ?? 'Nakit';
-    if (method.toUpperCase().contains("NAKIT")) method = "Nakit";
-    if (method.toUpperCase().contains("KART")) method = "Kredi Kartı";
-    if (method.toUpperCase().contains("VERESİYE") ||
-        method.toUpperCase().contains("VERESIYE"))
+    // Geliştirilmiş normalizasyon - trim ve exact mapping
+    String rawMethod = sale['paymentMethod']?.toString().trim() ?? 'Nakit';
+    debugPrint("Raw paymentMethod: '$rawMethod'");
+    String method = rawMethod.toUpperCase();
+
+    if (method.contains("NAKİT") || method.contains("NAKIT")) {
+      method = "Nakit";
+    } else if (method.contains("K.KARTI") ||
+        method.contains("KART") ||
+        method.contains("KREDI") ||
+        method.contains("KREDI")) {
+      method = "Kredi Kartı";
+    } else if (method.contains("VERESİYE") ||
+        method.contains("VERE") ||
+        method == "VERESİYE") {
       method = "Veresiye";
+    } else {
+      method = rawMethod; // Keep original for unknown
+      debugPrint("Unknown payment method: '$rawMethod' → '$method'");
+    }
 
     breakdown[method] = (breakdown[method] ?? 0.0) + saleTotal;
   }
+
+  // Sıfır değerli ödeme yöntemlerini kaldır - sadece kullanılanları göster
+  breakdown.removeWhere((key, value) => value == 0.0);
+  // Debug için (geçici - sonra silinebilir)
+  debugPrint("Payment Breakdown: $breakdown");
 
   // Ürün verilerini modele dönüştür
   final productList = topProductsData

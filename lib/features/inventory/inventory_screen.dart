@@ -57,7 +57,6 @@ class InventoryScreen extends ConsumerWidget {
     );
   }
 
-  // --- KATEGORİ FİLTRELEME ---
   Widget _buildCategoryBar(
     WidgetRef ref,
     List<Map<String, dynamic>> categories,
@@ -100,7 +99,6 @@ class InventoryScreen extends ConsumerWidget {
     );
   }
 
-  // --- ÜRÜN EKLEME / DÜZENLEME DİALOG ---
   void _openAddProductDialog(
     BuildContext context,
     WidgetRef ref, {
@@ -108,160 +106,267 @@ class InventoryScreen extends ConsumerWidget {
   }) {
     final nameC = TextEditingController(text: existingProduct?.name);
     final barC = TextEditingController(text: existingProduct?.barcode);
+    final buyPriceC = TextEditingController(
+      text: existingProduct?.buyPrice?.toString() ?? "",
+    );
     final priceC = TextEditingController(
-      text: existingProduct?.sellPrice.toString(),
+      text: existingProduct?.sellPrice.toString() ?? "",
     );
     final stockC = TextEditingController(
       text: existingProduct != null ? "0" : "",
     );
 
+    String localUnit = existingProduct?.unit ?? "Adet";
     int? localSelectedCatId = existingProduct?.categoryId;
 
     showDialog(
       context: context,
       builder: (context) => StatefulBuilder(
-        // Dropdown'un anlık değişmesi için ŞART
-        builder: (context, setState) => Dialog(
-          backgroundColor: Colors.transparent,
-          child: GlassCard(
-            width: 500,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  existingProduct == null ? "YENİ ÜRÜN EKLE" : "ÜRÜNÜ DÜZENLE",
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 18,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                _glassInput(nameC, "Ürün Adı", Icons.shopping_bag_outlined),
-                _glassInput(
-                  barC,
-                  "Barkod",
-                  Icons.qr_code_scanner_rounded,
-                  enabled: existingProduct == null,
-                ),
+        builder: (context, setDialogState) {
+          void refreshUI() => setDialogState(() {});
 
-                // Kategori Seçimi
-                ref
-                    .watch(categoryProvider)
-                    .maybeWhen(
-                      data: (cats) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        margin: const EdgeInsets.only(bottom: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(12),
+          if (!buyPriceC.hasListeners) buyPriceC.addListener(refreshUI);
+          if (!priceC.hasListeners) priceC.addListener(refreshUI);
+
+          final buyVal =
+              double.tryParse(buyPriceC.text.replaceAll(',', '.')) ?? 0.0;
+          final sellVal =
+              double.tryParse(priceC.text.replaceAll(',', '.')) ?? 0.0;
+          final netProfit = sellVal - buyVal;
+          final margin = buyVal > 0 ? (netProfit / buyVal) * 100 : 0.0;
+
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            child: GlassCard(
+              width: 500,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      existingProduct == null
+                          ? "YENİ ÜRÜN EKLE"
+                          : "ÜRÜNÜ DÜZENLE",
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 18,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    _glassInput(nameC, "Ürün Adı", Icons.shopping_bag_outlined),
+                    _glassInput(
+                      barC,
+                      "Barkod",
+                      Icons.qr_code_scanner_rounded,
+                      enabled: existingProduct == null,
+                    ),
+                    ref
+                        .watch(categoryProvider)
+                        .maybeWhen(
+                          data: (cats) => Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            margin: const EdgeInsets.only(bottom: 16),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButtonFormField<int>(
+                                value: localSelectedCatId,
+                                hint: const Text("Kategori Seçin"),
+                                dropdownColor: const Color(0xFF1E293B),
+                                items: cats
+                                    .map(
+                                      (c) => DropdownMenuItem<int>(
+                                        value: c['id'],
+                                        child: Text(c['name']),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (v) => setDialogState(
+                                  () => localSelectedCatId = v,
+                                ),
+                              ),
+                            ),
+                          ),
+                          orElse: () => const SizedBox.shrink(),
                         ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButtonFormField<int>(
-                            value: localSelectedCatId,
-                            hint: const Text("Kategori Seçin"),
-                            dropdownColor: const Color(0xFF1E293B),
-                            items: cats
-                                .map(
-                                  (c) => DropdownMenuItem<int>(
-                                    value: c['id'],
-                                    child: Text(c['name']),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (v) {
-                              setState(
-                                () => localSelectedCatId = v,
-                              ); // Dialog içindeki state'i günceller
-                            },
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _glassInput(
+                            buyPriceC,
+                            "Alış Fiyatı",
+                            Icons.arrow_downward_rounded,
+                            isNum: true,
                           ),
                         ),
-                      ),
-                      orElse: () => const SizedBox.shrink(),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _glassInput(
+                            priceC,
+                            "Satış Fiyatı",
+                            Icons.arrow_upward_rounded,
+                            isNum: true,
+                          ),
+                        ),
+                      ],
                     ),
-
-                Row(
-                  children: [
-                    Expanded(
-                      child: _glassInput(
-                        priceC,
-                        "Satış Fiyatı",
-                        Icons.sell_outlined,
-                        isNum: true,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: _glassInput(
-                        stockC,
-                        existingProduct == null ? "Miktar" : "Stok Ekle",
-                        Icons.add_chart_rounded,
-                        isNum: true,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text(
-                        "İPTAL",
-                        style: TextStyle(color: Colors.white38),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    ElevatedButton(
-                      onPressed: () async {
-                        if (nameC.text.isEmpty ||
-                            (existingProduct == null && barC.text.isEmpty))
-                          return;
-
-                        final stockVal = double.tryParse(stockC.text) ?? 0.0;
-                        final priceVal = double.tryParse(priceC.text) ?? 0.0;
-
-                        if (existingProduct != null) {
-                          final updated = existingProduct.copyWith(
-                            name: nameC.text,
-                            stock: existingProduct.stock + stockVal,
-                            sellPrice: priceVal,
-                            categoryId: localSelectedCatId,
-                          );
-                          await ref
-                              .read(productsProvider.notifier)
-                              .updateProduct(updated);
-                        } else {
-                          await ref
-                              .read(productsProvider.notifier)
-                              .addProduct(
-                                Product(
-                                  name: nameC.text,
-                                  barcode: barC.text,
-                                  buyPrice: 0,
-                                  sellPrice: priceVal,
-                                  stock: stockVal,
-                                  categoryId: localSelectedCatId,
-                                  minStockLevel: 5,
-                                  unit: "Adet",
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _glassInput(
+                            stockC,
+                            existingProduct == null
+                                ? "Miktar"
+                                : "Stok Ekle (+)",
+                            Icons.inventory_2_rounded,
+                            isNum: true,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 16),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButtonFormField<String>(
+                                value: localUnit,
+                                decoration: const InputDecoration(
+                                  labelText: "Birim",
+                                  border: InputBorder.none,
                                 ),
+                                dropdownColor: const Color(0xFF1E293B),
+                                items:
+                                    [
+                                          "Adet",
+                                          "Kg",
+                                          "Gr",
+                                          "Lt",
+                                          "Ml",
+                                          "Paket",
+                                          "Koli",
+                                          "Çuval",
+                                        ]
+                                        .map(
+                                          (u) => DropdownMenuItem(
+                                            value: u,
+                                            child: Text(u),
+                                          ),
+                                        )
+                                        .toList(),
+                                onChanged: (v) => setDialogState(
+                                  () => localUnit = v ?? "Adet",
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      margin: const EdgeInsets.only(bottom: 16),
+                      decoration: BoxDecoration(
+                        color: netProfit < 0
+                            ? Colors.red.withOpacity(0.1)
+                            : Colors.green.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: netProfit < 0 ? Colors.red : Colors.green,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            "Tahmini Kâr:",
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            "${netProfit >= 0 ? '+' : ''}${netProfit.toStringAsFixed(2)} ₺ (%${margin.toStringAsFixed(1)})",
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: netProfit < 0 ? Colors.red : Colors.green,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text(
+                            "İPTAL",
+                            style: TextStyle(color: Colors.white38),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        ElevatedButton(
+                          onPressed: () async {
+                            if (nameC.text.isEmpty) return;
+                            final bP =
+                                double.tryParse(
+                                  buyPriceC.text.replaceAll(',', '.'),
+                                ) ??
+                                0.0;
+                            final sP =
+                                double.tryParse(
+                                  priceC.text.replaceAll(',', '.'),
+                                ) ??
+                                0.0;
+                            final st = double.tryParse(stockC.text) ?? 0.0;
+
+                            if (existingProduct != null) {
+                              final updated = existingProduct.copyWith(
+                                name: nameC.text,
+                                buyPrice: bP,
+                                sellPrice: sP,
+                                stock: existingProduct.stock + st,
+                                categoryId: localSelectedCatId,
+                                unit: localUnit,
                               );
-                        }
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                      child: const Text("KAYDET"),
+                              await ref
+                                  .read(productsProvider.notifier)
+                                  .updateProduct(updated);
+                            } else {
+                              await ref
+                                  .read(productsProvider.notifier)
+                                  .addProduct(
+                                    Product(
+                                      name: nameC.text,
+                                      barcode: barC.text,
+                                      buyPrice: bP,
+                                      sellPrice: sP,
+                                      stock: st,
+                                      categoryId: localSelectedCatId,
+                                      minStockLevel: 5,
+                                      unit: localUnit,
+                                    ),
+                                  );
+                            }
+                            if (context.mounted) Navigator.pop(context);
+                          },
+                          child: const Text("KAYDET"),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
 
-  // --- GRID VE KARTLAR ---
   Widget _buildProductGrid(
     BuildContext context,
     WidgetRef ref,
@@ -317,7 +422,6 @@ class InventoryScreen extends ConsumerWidget {
                 style: const TextStyle(
                   fontWeight: FontWeight.w900,
                   fontSize: 20,
-                  color: Colors.white,
                 ),
               ),
               _buildActionMenu(context, ref, p),
@@ -327,9 +431,6 @@ class InventoryScreen extends ConsumerWidget {
       ),
     );
   }
-
-  // Header, StatCard ve Input widget'ları senin attığınla aynı mantıkta devam ediyor...
-  // (Kodun geri kalanı mevcut yapınla uyumlu)
 
   Widget _buildHeader(BuildContext context, WidgetRef ref) {
     return Row(

@@ -329,10 +329,15 @@ class ReportsPage extends ConsumerWidget {
                   const Divider(color: Colors.white10, height: 30),
 
                   // ÖDEME DETAYLARI GRUBU
-                  _reportSectionTitle("ÖDEME DAĞILIMI"),
-                  ...stats.paymentBreakdown.entries.map(
-                    (e) => _reportRow(e.key, "${e.value.toStringAsFixed(2)} ₺"),
-                  ),
+                  _reportSectionTitle("ÖDEME DAĞILIMIasd"),
+                  ...(stats.paymentBreakdown.entries.toList()
+                        ..sort((a, b) => a.key.compareTo(b.key)))
+                      .map(
+                        (e) => _reportRow(
+                          e.key,
+                          "${e.value.toStringAsFixed(2)} ₺",
+                        ),
+                      ),
 
                   const Divider(color: Colors.white10, height: 30),
 
@@ -1088,6 +1093,36 @@ class ReportsPage extends ConsumerWidget {
   }
 
   Widget _buildPaymentDistribution(ReportStats stats) {
+    if (stats.paymentBreakdown.isEmpty) {
+      return GlassCard(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              "Ödeme Dağılımı",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 24),
+            const Icon(
+              Icons.analytics_outlined,
+              color: Colors.white38,
+              size: 48,
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              "Bu dönemde ödeme yok",
+              style: TextStyle(color: Colors.white38),
+            ),
+            const Text(
+              "Satış yapın veriler görünsün",
+              style: TextStyle(color: Colors.white24, fontSize: 12),
+            ),
+          ],
+        ),
+      );
+    }
+
     return GlassCard(
       padding: const EdgeInsets.all(24),
       child: Column(

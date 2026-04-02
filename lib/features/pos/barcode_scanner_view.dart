@@ -5,14 +5,18 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:market/features/pos/market_provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+typedef BarcodeCallback = void Function(String barcode);
+
 class BarcodeScannerView extends ConsumerStatefulWidget {
-  const BarcodeScannerView({super.key});
+  final BarcodeCallback? onBarcodeDetected;
+  const BarcodeScannerView({super.key, this.onBarcodeDetected});
 
   @override
   ConsumerState<BarcodeScannerView> createState() => _BarcodeScannerViewState();
 }
 
-class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with SingleTickerProviderStateMixin {
+class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView>
+    with SingleTickerProviderStateMixin {
   late MobileScannerController controller;
   late AnimationController _animationController;
   bool isProcessing = false;
@@ -29,7 +33,7 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
       detectionSpeed: DetectionSpeed.noDuplicates,
       facing: CameraFacing.back,
     );
-    
+
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
@@ -53,22 +57,24 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
       setState(() => isProcessing = true);
       HapticFeedback.lightImpact();
 
-      final success = await ref.read(cartProvider.notifier).addToCart(code);
+      widget.onBarcodeDetected?.call(code);
+      _handleSuccess(code);
 
-      if (!mounted) return;
-
-      if (success) {
-        _handleSuccess(code);
-      } else {
-        _handleError(code);
-      }
+      Future.delayed(const Duration(seconds: 1), () {
+        if (mounted) {
+          Navigator.pop(context);
+        }
+      });
     }
   }
 
   void _handleSuccess(String code) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text("$code sepete eklendi", style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700)),
+        content: Text(
+          "$code sepete eklendi",
+          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+        ),
         backgroundColor: successGreen,
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.only(bottom: 140, left: 40, right: 40),
@@ -87,9 +93,12 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
       context: context,
       backgroundColor: Colors.transparent,
       isDismissible: false,
-      builder: (context) => _ErrorSheet(code: code, onRetry: () {
-        if (mounted) setState(() => isProcessing = false);
-      }),
+      builder: (context) => _ErrorSheet(
+        code: code,
+        onRetry: () {
+          if (mounted) setState(() => isProcessing = false);
+        },
+      ),
     );
   }
 
@@ -103,11 +112,8 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
       backgroundColor: Colors.black,
       body: Stack(
         children: [
-          MobileScanner(
-            controller: controller,
-            onDetect: _onDetect,
-          ),
-          
+          MobileScanner(controller: controller, onDetect: _onDetect),
+
           CustomPaint(
             painter: ScannerOverlayPainter(
               rect: Rect.fromCenter(
@@ -132,7 +138,8 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
       animation: _animationController,
       builder: (context, child) {
         return Positioned(
-          top: (center - areaSize / 2) + (areaSize * _animationController.value),
+          top:
+              (center - areaSize / 2) + (areaSize * _animationController.value),
           left: (MediaQuery.of(context).size.width - areaSize) / 2,
           child: Container(
             width: areaSize,
@@ -140,17 +147,19 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
             decoration: BoxDecoration(
               boxShadow: [
                 BoxShadow(
-                  color: accentColor.withValues(alpha: 0.5), // withOpacity yerine withValues
-                  blurRadius: 10, 
-                  spreadRadius: 2
-                )
+                  color: accentColor.withValues(
+                    alpha: 0.5,
+                  ), // withOpacity yerine withValues
+                  blurRadius: 10,
+                  spreadRadius: 2,
+                ),
               ],
               gradient: LinearGradient(
                 colors: [
-                  accentColor.withValues(alpha: 0), 
-                  accentColor, 
-                  accentColor.withValues(alpha: 0)
-                ]
+                  accentColor.withValues(alpha: 0),
+                  accentColor,
+                  accentColor.withValues(alpha: 0),
+                ],
               ),
             ),
           ),
@@ -212,10 +221,20 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(isProcessing ? "İşleniyor..." : "Tarama Aktif", 
-                    style: GoogleFonts.plusJakartaSans(color: Colors.white, fontWeight: FontWeight.w800)),
-                  Text("Barkodu çerçeveye ortalayın", 
-                    style: GoogleFonts.plusJakartaSans(color: Colors.white38, fontSize: 12)),
+                  Text(
+                    isProcessing ? "İşleniyor..." : "Tarama Aktif",
+                    style: GoogleFonts.plusJakartaSans(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    "Barkodu çerçeveye ortalayın",
+                    style: GoogleFonts.plusJakartaSans(
+                      color: Colors.white38,
+                      fontSize: 12,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -223,22 +242,26 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
               onPressed: () => Navigator.pop(context),
               icon: const Icon(Icons.done_all),
               style: IconButton.styleFrom(backgroundColor: accentColor),
-            )
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _navBtn(IconData icon, VoidCallback onTap, {Color color = Colors.white}) {
+  Widget _navBtn(
+    IconData icon,
+    VoidCallback onTap, {
+    Color color = Colors.white,
+  }) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.black45, 
-          shape: BoxShape.circle, 
-          border: Border.all(color: Colors.white10)
+          color: Colors.black45,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white10),
         ),
         child: Icon(icon, color: color, size: 22),
       ),
@@ -253,18 +276,22 @@ class _BarcodeScannerViewState extends ConsumerState<BarcodeScannerView> with Si
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: accentColor.withValues(alpha: 0.1), // withOpacity düzeltildi
-            borderRadius: BorderRadius.circular(15)
+            borderRadius: BorderRadius.circular(15),
           ),
           child: const Icon(Icons.shopping_bag_outlined, color: accentColor),
         ),
         if (count > 0)
           CircleAvatar(
-            radius: 8, 
-            backgroundColor: successGreen, 
+            radius: 8,
+            backgroundColor: successGreen,
             child: Text(
-              count.toString(), 
-              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)
-            )
+              count.toString(),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
       ],
     );
@@ -287,12 +314,26 @@ class _ErrorSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.warning_amber_rounded, color: Colors.redAccent, size: 60),
+          const Icon(
+            Icons.warning_amber_rounded,
+            color: Colors.redAccent,
+            size: 60,
+          ),
           const SizedBox(height: 20),
-          Text("Ürün Bulunamadı", style: GoogleFonts.plusJakartaSans(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+          Text(
+            "Ürün Bulunamadı",
+            style: GoogleFonts.plusJakartaSans(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
           const SizedBox(height: 10),
-          Text("$code barkodlu ürün sistemde kayıtlı değil.", 
-            textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54)),
+          Text(
+            "$code barkodlu ürün sistemde kayıtlı değil.",
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white54),
+          ),
           const SizedBox(height: 30),
           SizedBox(
             width: double.infinity,
@@ -303,12 +344,20 @@ class _ErrorSheet extends StatelessWidget {
                 onRetry();
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF6366F1), 
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)) // Hata düzeltildi: OutlinedBorder eklendi
+                backgroundColor: const Color(0xFF6366F1),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ), // Hata düzeltildi: OutlinedBorder eklendi
               ),
-              child: const Text("DEVAM ET", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+              child: const Text(
+                "DEVAM ET",
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
             ),
-          )
+          ),
         ],
       ),
     );
@@ -321,7 +370,8 @@ class ScannerOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = Colors.black.withValues(alpha: 0.7); // withOpacity düzeltildi
+    final paint = Paint()
+      ..color = Colors.black.withValues(alpha: 0.7); // withOpacity düzeltildi
     final path = Path()
       ..addRect(Rect.fromLTWH(0, 0, size.width, size.height))
       ..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(30)))
@@ -336,12 +386,46 @@ class ScannerOverlayPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
 
     const cornerSize = 40.0; // Değişken artık kullanılıyor
-    
+
     // Köşeleri Çiz
-    canvas.drawArc(Rect.fromLTWH(rect.left, rect.top, cornerSize, cornerSize), 3.14, 1.57, false, borderPaint);
-    canvas.drawArc(Rect.fromLTWH(rect.right - cornerSize, rect.top, cornerSize, cornerSize), -1.57, 1.57, false, borderPaint);
-    canvas.drawArc(Rect.fromLTWH(rect.left, rect.bottom - cornerSize, cornerSize, cornerSize), 1.57, 1.57, false, borderPaint);
-    canvas.drawArc(Rect.fromLTWH(rect.right - cornerSize, rect.bottom - cornerSize, cornerSize, cornerSize), 0, 1.57, false, borderPaint);
+    canvas.drawArc(
+      Rect.fromLTWH(rect.left, rect.top, cornerSize, cornerSize),
+      3.14,
+      1.57,
+      false,
+      borderPaint,
+    );
+    canvas.drawArc(
+      Rect.fromLTWH(rect.right - cornerSize, rect.top, cornerSize, cornerSize),
+      -1.57,
+      1.57,
+      false,
+      borderPaint,
+    );
+    canvas.drawArc(
+      Rect.fromLTWH(
+        rect.left,
+        rect.bottom - cornerSize,
+        cornerSize,
+        cornerSize,
+      ),
+      1.57,
+      1.57,
+      false,
+      borderPaint,
+    );
+    canvas.drawArc(
+      Rect.fromLTWH(
+        rect.right - cornerSize,
+        rect.bottom - cornerSize,
+        cornerSize,
+        cornerSize,
+      ),
+      0,
+      1.57,
+      false,
+      borderPaint,
+    );
   }
 
   @override
