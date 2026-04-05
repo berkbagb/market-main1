@@ -21,7 +21,7 @@ class _MainLayoutState extends State<MainLayout> {
     const SummaryScreen(), // Özet Panel gerçek sayfası
     const PosScreen(),
     const ProductsPage(),
-    const ReportsPage(),
+    const ReportsPage(), // Raporlar sayfası (tasarım güzelleştirildi)
     const CustomerScreen(), // Cari & Veresiye gerçek sayfası
   ];
 

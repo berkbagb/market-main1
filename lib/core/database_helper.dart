@@ -176,7 +176,7 @@ class DatabaseHelper {
     final db = await instance.database;
     return await db.query(
       'sales',
-      where: 'createdAt BETWEEN ? AND ? AND isReturned = 0',
+      where: 'date(createdAt) BETWEEN date(?) AND date(?) AND isReturned = 0',
       whereArgs: [start.toIso8601String(), end.toIso8601String()],
       orderBy: 'createdAt DESC',
     );
@@ -249,6 +249,7 @@ class DatabaseHelper {
     required List<Map<String, dynamic>> items,
     required String paymentMethod,
     int? customerId,
+    String? createdAtOverride,
   }) async {
     final db = await database;
     await db.transaction((txn) async {
@@ -257,7 +258,7 @@ class DatabaseHelper {
         'totalProfit': totalProfit,
         'paymentMethod': paymentMethod,
         'customerId': customerId,
-        'createdAt': DateTime.now().toIso8601String(),
+        'createdAt': createdAtOverride ?? DateTime.now().toIso8601String(),
       });
 
       for (var item in items) {
@@ -322,13 +323,14 @@ class DatabaseHelper {
 
     return await db.rawQuery(
       '''
-    SELECT 
-      paymentMethod, 
-      SUM(quantity) as totalQty,
-      SUM(price * quantity) as totalSum 
-    FROM sale_items 
-    WHERE createdAt LIKE ?
-    GROUP BY paymentMethod
+    SELECT
+      s.paymentMethod,
+      SUM(si.quantity) as totalQty,
+      SUM(si.price * si.quantity) as totalSum
+    FROM sale_items si
+    JOIN sales s ON si.saleId = s.id
+    WHERE s.createdAt LIKE ?
+    GROUP BY s.paymentMethod
   ''',
       ['$dateStr%'],
     );
@@ -363,6 +365,18 @@ class DatabaseHelper {
   Future<List<Map<String, dynamic>>> getSalesHistory() async {
     final db = await database;
     return await db.query('sales', orderBy: 'createdAt DESC');
+  }
+
+  // Kritik stok ürünleri (stock < minStockLevel)
+  Future<List<Map<String, dynamic>>> getLowStockProducts() async {
+    final db = await database;
+    return await db.rawQuery('''
+      SELECT name, stock, minStockLevel, sellPrice 
+      FROM products 
+      WHERE stock < minStockLevel AND stock >= 0 
+      ORDER BY stock ASC
+      LIMIT 10
+    ''');
   }
 
   // --- SİSTEM TEMİZLİĞİ ---

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:market/core/database_helper.dart';
 import 'package:market/features/settings/settings_provider.dart';
 import 'package:intl/intl.dart';
 import 'dart:ui';
@@ -559,7 +560,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     /* Provider üzerinden setAdminPassword çağırılır */
   }
   void _confirmHardReset() async {
-    /* Reset süreci işletilir */
+    await DatabaseHelper.instance.windowsTamTemizlik();
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('✅ Sistem Temizlendi!')));
   }
 
   Widget _buildVersionFooter() {

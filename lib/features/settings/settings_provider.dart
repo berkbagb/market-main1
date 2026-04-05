@@ -138,6 +138,7 @@ class SettingsNotifier extends StateNotifier<StoreInfo> {
 
   bool checkAdminPassword(String input) {
     final savedPass = _box.get('adminPassword', defaultValue: "1234");
+    print(savedPass.toString());
     return input == savedPass.toString();
   }
 
