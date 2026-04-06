@@ -27,10 +27,13 @@ class ReportChartWidget extends ConsumerWidget {
           ),
           const SizedBox(height: 20),
           SizedBox(
-            height: 200,
+            height: 160,
             child: chartData.when(
               data: (data) {
-                if (data.every((d) => d == 0.0) || data.isEmpty) {
+                debugPrint('🎨 Chart rendering data: $data');
+
+                // Veri yoksa info göster
+                if (data.isEmpty || data.every((d) => d == 0.0)) {
                   return const Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -40,46 +43,78 @@ class ReportChartWidget extends ConsumerWidget {
                           size: 48,
                           color: Colors.white54,
                         ),
-                        SizedBox(height: 8),
+                        SizedBox(height: 12),
                         Text(
-                          'Bugün satış yok',
+                          'Satış verisi yükleniyor...',
                           style: TextStyle(color: Colors.white54, fontSize: 16),
                         ),
                       ],
                     ),
                   );
                 }
-                return LineChart(
-                  LineChartData(
-                    gridData: const FlGridData(show: false),
-                    titlesData: const FlTitlesData(show: false),
-                    borderData: FlBorderData(show: false),
-                    lineBarsData: [
-                      LineChartBarData(
-                        spots: data
-                            .asMap()
-                            .entries
-                            .map((e) => FlSpot(e.key.toDouble(), e.value))
-                            .toList(),
-                        isCurved: true,
-                        color: MarketTheme.primary,
-                        barWidth: 4,
-                        dotData: const FlDotData(show: false),
-                        belowBarData: BarAreaData(
-                          show: true,
-                          color: MarketTheme.primary.withOpacity(0.3),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
+
+                // SPARKLINE - Tek/çok gün fark etmez
+                return _buildSparkline(data);
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, st) =>
-                  Text('Hata: $e', style: const TextStyle(color: Colors.red)),
+              loading: () => const Center(
+                child: CircularProgressIndicator(color: MarketTheme.primary),
+              ),
+              error: (e, _) => Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.error_outline, size: 32, color: Colors.orange),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text('Veri hatası: $e'),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSparkline(List<double> data) {
+    final spots = data
+        .asMap()
+        .entries
+        .map((e) => FlSpot(e.key.toDouble(), e.value))
+        .toList();
+
+    return LineChart(
+      LineChartData(
+        lineTouchData: const LineTouchData(enabled: false),
+        gridData: const FlGridData(show: false),
+        titlesData: const FlTitlesData(show: false),
+        borderData: FlBorderData(show: false),
+        lineBarsData: [
+          LineChartBarData(
+            spots: spots,
+            isCurved: true,
+            curveSmoothness: 0.4,
+            color: MarketTheme.primary,
+            barWidth: 2,
+            isStrokeCapRound: true,
+            dotData: const FlDotData(
+              show: false,
+            ), // Dots kaldırıldı - clean sparkline
+            belowBarData: BarAreaData(
+              show: true,
+              gradient: LinearGradient(
+                colors: [
+                  MarketTheme.primary.withOpacity(0.3),
+                  Colors.transparent,
+                ],
+              ),
+            ),
+          ),
+        ],
+        minY: 0,
+        minX: 0,
       ),
     );
   }

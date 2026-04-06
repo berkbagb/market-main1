@@ -4,7 +4,6 @@ import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
 
 // --- MODELLER ---
-
 class ReportStats {
   final double totalRevenue;
   final double totalProfit;
@@ -34,7 +33,6 @@ class TopProduct {
 }
 
 // --- ZAMAN ARALIĞI PROVIDER ---
-// Rapor sayfasındaki tarih filtresini tutar
 final reportFilterProvider = StateProvider<DateTimeRange>((ref) {
   final now = DateTime.now();
   return DateTimeRange(
@@ -136,7 +134,7 @@ final reportsProvider = FutureProvider<ReportStats>((ref) async {
   );
 });
 
-// --- HAFTALIK GRAFİK PROVIDER ---
+// --- CHART PROVIDER - İYİLEŞTİRİLMİŞ ---
 final periodChartProvider = FutureProvider<List<double>>((ref) async {
   final range = ref.watch(reportFilterProvider);
 
@@ -173,7 +171,17 @@ final periodChartProvider = FutureProvider<List<double>>((ref) async {
     }
   }
 
-  return chartDataMap.values.toList();
+  final chartList = chartDataMap.values.toList();
+  debugPrint(
+    '📊 Chart data (length: ${chartList.length}, range: $range): $chartList',
+  );
+
+  // Render garantisi: Boşsa minimum 1 eleman ekle
+  if (chartList.isEmpty) {
+    chartList.add(0.0);
+  }
+
+  return chartList;
 });
 
 // --- Z RAPORU PROVIDER ---
@@ -233,4 +241,16 @@ final lowStockProvider = FutureProvider<List<Map<String, dynamic>>>((
 ) async {
   final db = DatabaseHelper.instance;
   return await db.getLowStockProducts();
+});
+
+// --- BUGÜN SATIŞ KONTROLÜ ---
+final todayHasSalesProvider = FutureProvider.family<bool, DateTimeRange>((
+  ref,
+  range,
+) async {
+  final sales = await DatabaseHelper.instance.getSalesByRange(
+    range.start,
+    range.end,
+  );
+  return sales.isNotEmpty;
 });

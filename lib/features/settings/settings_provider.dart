@@ -5,7 +5,6 @@ import 'package:market/core/database_helper.dart';
 import 'dart:developer' as dev;
 
 // --- MODELLER ---
-
 class StoreInfo {
   final String name;
   final String phone;
@@ -34,8 +33,20 @@ class StoreInfo {
   }
 }
 
-// --- NOTIFIER (Mantık ve Veri Yönetimi) ---
+// --- Z RAPORU DATA ---
+class ZReportData {
+  final double revenue;
+  final int salesCount;
+  final Map<String, double> breakdown;
 
+  ZReportData({
+    required this.revenue,
+    required this.salesCount,
+    required this.breakdown,
+  });
+}
+
+// --- SETTINGS NOTIFIER ---
 class SettingsNotifier extends StateNotifier<StoreInfo> {
   SettingsNotifier() : super(_initialValue()) {
     _loadSettingsFromHive();
@@ -48,21 +59,23 @@ class SettingsNotifier extends StateNotifier<StoreInfo> {
     footerNote: "Bizi tercih ettiğiniz için teşekkürler!",
   );
 
-  Box get _box => Hive.box('settings');
+  Box? _box;
+
+  Box get box => _box ??= Hive.box('settings');
 
   void _loadSettingsFromHive() {
     try {
       state = StoreInfo(
         name:
-            _box.get('storeName', defaultValue: _initialValue().name) as String,
+            box.get('storeName', defaultValue: _initialValue().name) as String,
         phone:
-            _box.get('storePhone', defaultValue: _initialValue().phone)
+            box.get('storePhone', defaultValue: _initialValue().phone)
                 as String,
         address:
-            _box.get('storeAddress', defaultValue: _initialValue().address)
+            box.get('storeAddress', defaultValue: _initialValue().address)
                 as String,
         footerNote:
-            _box.get('footerNote', defaultValue: _initialValue().footerNote)
+            box.get('footerNote', defaultValue: _initialValue().footerNote)
                 as String,
       );
     } catch (e) {
@@ -70,7 +83,6 @@ class SettingsNotifier extends StateNotifier<StoreInfo> {
     }
   }
 
-  // --- 1. AYARLARI GÜNCELLE ---
   Future<void> updateSettings({
     required String name,
     required String phone,
@@ -78,7 +90,7 @@ class SettingsNotifier extends StateNotifier<StoreInfo> {
     required String footerNote,
   }) async {
     try {
-      await _box.putAll({
+      await box.putAll({
         'storeName': name,
         'storePhone': phone,
         'storeAddress': address,
@@ -94,84 +106,85 @@ class SettingsNotifier extends StateNotifier<StoreInfo> {
       dev.log("Sistem ayarları güncellendi.");
     } catch (e) {
       dev.log("Ayarlar kaydedilirken hata: $e");
+      rethrow;
     }
   }
-
-  // --- 2. Z RAPORU (FİNANSAL ÖZET) ---
-  /// Veritabanından bugüne ait satış verilerini çeker
-  Future<Map<String, double>> getDailyZReport() async {
-    try {
-      final db = await DatabaseHelper.instance.database;
-      final today = DateTime.now().toIso8601String().substring(
-        0,
-        10,
-      ); // YYYY-MM-DD
-
-      // Satışlar tablosundan nakit, kart ve veresiye toplamlarını alıyoruz
-      // Not: Bu sorguların çalışması için 'sales' tablonuzun olması gerekir.
-      final List<Map<String, dynamic>> result = await db.rawQuery(
-        '''
-        SELECT 
-          SUM(CASE WHEN paymentType = 'Nakit' THEN totalAmount ELSE 0 END) as cash,
-          SUM(CASE WHEN paymentType = 'Kart' THEN totalAmount ELSE 0 END) as card,
-          SUM(CASE WHEN paymentType = 'Veresiye' THEN totalAmount ELSE 0 END) as debt
-        FROM sales 
-        WHERE date LIKE ?
-      ''',
-        ['$today%'],
-      );
-
-      if (result.isNotEmpty) {
-        return {
-          'cash': (result[0]['cash'] ?? 0.0) as double,
-          'card': (result[0]['card'] ?? 0.0) as double,
-          'debt': (result[0]['debt'] ?? 0.0) as double,
-        };
-      }
-    } catch (e) {
-      dev.log("Z Raporu hatası: $e");
-    }
-    return {'cash': 0.0, 'card': 0.0, 'debt': 0.0};
-  }
-
-  // --- 3. GÜVENLİK VE ADMİN ---
 
   bool checkAdminPassword(String input) {
-    final savedPass = _box.get('adminPassword', defaultValue: "1234");
-    print(savedPass.toString());
+    final savedPass = box.get('adminPassword', defaultValue: "1234");
     return input == savedPass.toString();
   }
 
   Future<void> setAdminPassword(String newPassword) async {
-    if (newPassword.length < 4) return;
-    await _box.put('adminPassword', newPassword);
+    if (newPassword.length < 4) {
+      throw Exception("Şifre en az 4 karakter olmalı");
+    }
+    await box.put('adminPassword', newPassword);
     dev.log("Yönetici şifresi güncellendi.");
   }
 
-  // --- 4. SİSTEM SIFIRLAMA (HARD RESET) ---
   Future<bool> resetEntireSystem() async {
     try {
-      // SQLite: Tüm tabloları drop et/temizle (DatabaseHelper içinde tanımlı olmalı)
       await DatabaseHelper.instance.windowsTamTemizlik();
-
-      // Hive: Ayarları temizle (Şifre dahil sıfırlanır)
-      await _box.clear();
-
-      // Riverpod: Belleği temizle
+      await box.clear();
       state = _initialValue();
-
-      dev.log("TÜM SİSTEM FABRİKA AYARLARINA DÖNDÜRÜLDÜ.");
+      dev.log("Tüm sistem fabrika ayarlarına döndürüldü.");
       return true;
     } catch (e) {
-      dev.log("Sıfırlama sırasında kritik hata: $e");
+      dev.log("Sıfırlama hatası: $e");
       return false;
+    }
+  }
+
+  Future<ZReportData> getDailyZReport() async {
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+
+      final result = await db.rawQuery(
+        '''
+        SELECT 
+          COUNT(*) as sales_count,
+          SUM(totalAmount) as revenue,
+          SUM(CASE WHEN paymentMethod = 'Nakit' THEN totalAmount ELSE 0 END) as cash,
+          SUM(CASE WHEN paymentMethod = 'Kredi Kartı' THEN totalAmount ELSE 0 END) as card,
+          SUM(CASE WHEN paymentMethod = 'Veresiye' THEN totalAmount ELSE 0 END) as debt
+        FROM sales 
+        WHERE DATE(createdAt) = ?
+      ''',
+        [today],
+      );
+
+      if (result.isNotEmpty && result.first['revenue'] != null) {
+        final data = result.first;
+        final breakdown = {
+          'Nakit': (data['cash'] ?? 0.0) as double,
+          'Kredi Kartı': (data['card'] ?? 0.0) as double,
+          'Veresiye': (data['debt'] ?? 0.0) as double,
+        };
+        final revenue = (data['revenue'] ?? 0.0) as double;
+        return ZReportData(
+          revenue: revenue,
+          salesCount: (data['sales_count'] ?? 0) as int,
+          breakdown: breakdown,
+        );
+      }
+      return ZReportData(revenue: 0.0, salesCount: 0, breakdown: {});
+    } catch (e) {
+      dev.log("Z Raporu hatası: $e");
+      return ZReportData(revenue: 0.0, salesCount: 0, breakdown: {'Hata': 0.0});
     }
   }
 }
 
-// --- PROVIDER ---
+// --- PROVIDERS ---
 final settingsProvider = StateNotifierProvider<SettingsNotifier, StoreInfo>((
   ref,
 ) {
   return SettingsNotifier();
+});
+
+final zReportProvider = FutureProvider<ZReportData>((ref) async {
+  final settings = ref.read(settingsProvider.notifier);
+  return settings.getDailyZReport();
 });

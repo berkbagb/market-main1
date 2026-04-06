@@ -82,17 +82,25 @@ class InventoryScreen extends ConsumerWidget {
         label: Text(label),
         selected: isSelected,
         onSelected: (bool selected) {
-          ref
-              .read(productsProvider.notifier)
-              .filterByCategory(selected ? id : null);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            ref
+                .read(productsProvider.notifier)
+                .filterByCategory(selected ? id : null);
+          });
         },
         selectedColor: MarketTheme.primary.withOpacity(0.2),
         checkmarkColor: MarketTheme.primary,
         backgroundColor: Colors.transparent,
+        labelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+          letterSpacing: 0.2,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: BorderSide(
-            color: isSelected ? MarketTheme.primary : Colors.white10,
+            color: isSelected ? MarketTheme.primary : Colors.white24,
+            width: 1.5,
           ),
         ),
       ),
@@ -459,7 +467,9 @@ class InventoryScreen extends ConsumerWidget {
             padding: EdgeInsets.zero,
             child: TextField(
               onChanged: (v) =>
-                  ref.read(productsProvider.notifier).filterBySearch(v),
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    ref.read(productsProvider.notifier).filterBySearch(v);
+                  }),
               decoration: const InputDecoration(
                 hintText: "Ara...",
                 prefixIcon: Icon(

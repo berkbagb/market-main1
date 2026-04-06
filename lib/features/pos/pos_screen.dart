@@ -305,8 +305,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               label: "Tümü",
               iconName: null,
               isSelected: selectedCatId == null,
-              onTap: () =>
-                  ref.read(productsProvider.notifier).filterByCategory(null),
+              onTap: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+                ref.read(productsProvider.notifier).filterByCategory(null);
+              }),
             ),
 
             // 2. Veritabanından gelen kategoriler
@@ -316,9 +317,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 label: cat['name'],
                 iconName: cat['icon'],
                 isSelected: selectedCatId == cat['id'],
-                onTap: () => ref
-                    .read(productsProvider.notifier)
-                    .filterByCategory(cat['id']),
+                onTap: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+                  ref
+                      .read(productsProvider.notifier)
+                      .filterByCategory(cat['id']);
+                }),
               ),
             ),
 
@@ -507,7 +510,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           avatar: iconName != null
               ? Icon(
                   IconHelper.getIcon(iconName),
-                  size: 18,
+                  size: 20,
                   color: isSelected ? Colors.white : MarketTheme.primary,
                 )
               : null,
@@ -516,12 +519,18 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           backgroundColor: isSelected
               ? MarketTheme.primary
               : Colors.white.withValues(alpha: 0.05),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           labelStyle: TextStyle(
-            color: isSelected ? Colors.white : Colors.white60,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            color: isSelected ? Colors.white : Colors.white.withOpacity(0.8),
+            fontSize: 13,
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            letterSpacing: 0.3,
           ),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
+            side: isSelected
+                ? BorderSide(color: Colors.white.withOpacity(0.2))
+                : BorderSide(color: Colors.white.withOpacity(0.1)),
           ),
         ),
       ),
@@ -685,7 +694,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             debugPrint(
               "Tıklanan Ürün: ${p.name} - Barkod: ${p.barcode}",
             ); // Debug için ekle
-            _handleBarcodeSubmit(p.barcode); // Berk'in barkodunu gönderir
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _handleBarcodeSubmit(p.barcode);
+            });
           },
           child: GlassCard(
             padding: const EdgeInsets.all(8),
